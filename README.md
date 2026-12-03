@@ -1,65 +1,50 @@
-# Mechanic SaaS
+<img width="1841" height="1032" alt="image" src="https://github.com/user-attachments/assets/b109af3c-dc64-4a59-a76c-4856b38b64fb" /># Mechanic SaaS
+
+> **Versión:** `v1.0.0-rc.1` (Release Candidate)  
+> **Estado:** Funcional end-to-end para pruebas piloto y demostración. Las funcionalidades principales de backend, base de datos y paneles web están integradas; restan ajustes menores de endurecimiento previo a `v1.0.0`, aún no se encuentra en algún hosting.
+
+![Vista previa de Mechanic SaaS - LandingPage Cliente](https://imgur.com/TwbLcGw.png)
+
+## Descripción
+
+**Mechanic SaaS** es una plataforma web multi-tenant para la gestión operativa y financiera de talleres automotrices. Centraliza recepción, asignación de mecánicos, seguimiento técnico por etapas, presupuestos versionados con doble validación y control de pagos, integrando además un portal independiente para los propietarios de vehículos.
+
+El sistema adopta un **modelo híbrido de atención al cliente**:
+- **Clientes con cuenta (Portal):** Reciben un código único (`MEC-XXXXXX`) para vincular sus vehículos en recepción, consultar diagnósticos en vivo y aprobar o rechazar presupuestos desde su portal.
+- **Clientes sin cuenta (WhatsApp):** Permiten registrar ingresos con número móvil, enviar el desglose del presupuesto vía WhatsApp y registrar su autorización desde administración.
 
 
-> **Estado del proyecto:** En desarrollo activo. La base del backend y la arquitectura principal están en construcción; la interfaz y varios flujos aún no están terminados.
+![Vista previa de Mechanic SaaS - Funcionalidades](https://imgur.com/MpwAyps)
 
-![Vista previa de Mechanic Saas - Pantalla Admin ](https://imgur.com/OHa9kZn.png)
-###### (Todos los datos mostrados en las pantallas son datos modals (datos para demostrar un prototipo visual), debido al desarrollo temprano del proyecto.)
+## Funcionalidades principales
 
-## De qué trata
+- **Arquitectura multi-tenant y RBAC:** Aislamiento de datos por taller (`business_id`) y control de permisos para cuatro roles (`owner`, `admin`, `mechanic`, `customer`), con validación de propiedad para acciones técnicas.
+- **Portales diferenciados:** Landings, registro e inicio de sesión separados para talleres (`/`, `/register`, `/login`, `/admin-dashboard`) y clientes (`/clientes`, `/clientes/register-customer`, `/clientes/login`, `/usuario`).
+- **Órdenes y máquina de estados técnica:** Control de transiciones válidas en sesiones de trabajo (`pending` → `assigned` → `in_progress` ⇄ `paused` / `waiting_parts` / `waiting_approval` → `review` → `completed` o `cancelled`).
+- **Presupuestos versionados en dos filtros:** El mecánico asignado cotiza repuestos, mano de obra o servicios (`budget_revisions` + `work_order_items`); administración revisa y libera el envío, y el cliente decide desde su portal o vía WhatsApp con registro de auditoría (`budget_approvals`).
+- **Pagos y balance transaccional:** Registro de abonos (`cash`, `transfer`, `card`) con transacciones SQL y bloqueo de filas (`FOR UPDATE`) para evitar cobros por encima del monto autorizado.
+- **Dashboard operativo y notificaciones:** Métricas diferenciadas por rol, alertas prioritarias, feed de actividad reciente y panel de notificaciones.
 
-**Mechanic SaaS** es una aplicación web para la gestión operativa de talleres mecánicos. Su objetivo es centralizar el flujo diario del taller: registro de miembros, creación de órdenes de trabajo, revisión de presupuestos y seguimiento del estado de cada reparación.
+## Stack tecnológico
 
-El sistema trabaja con control de acceso por roles (`owner`, `admin`, `mechanic`, `customer`) para separar los permisos y responsabilidades de cada usuario dentro de la plataforma.
+- **Frontend:** React 19, Vite 8, Tailwind CSS v4, React Router v7, GSAP
+- **Backend:** Node.js, Express 5
+- **Base de datos:** PostgreSQL (`pg`)
+- **Seguridad:** JWT (`jsonwebtoken`), `bcrypt`, RBAC por middleware
 
-## Stack Tecnologico Actual
+## Estructura de módulos (API)
 
-* **Frontend:** React, Tailwind CSS
-* **Backend:** Node.js, Express
-* **Base de datos:** PostgreSQL
-* **Autenticación:** JWT y control de acceso basado en roles (RBAC)
-
-## Avance actual
-
-* Autenticación con JWT y validación de permisos por rol.
-* Esquema relacional en PostgreSQL.
-* Endpoints REST para gestión de miembros, órdenes de trabajo y presupuestos.
-* Interfaz web en React e integración con la API (en progreso).
-
-
-## Correr el proyecto en local (No recomendado actualmente)
-
-### Requisitos previos
-* Node.js (v18 o superior)
-* PostgreSQL
-
-### Pasos de instalación
-
-1. Clona el repositorio y entra a la carpeta del proyecto:
-```bash
-git clone [https://github.com/IAM908/mechanic-saas.git](https://github.com/IAM908/mechanic-saas.git)
-cd mechanic-saas
-```
-
-2. Instala las dependencias:
-```bash
-npm install
-```
-
-3. Crea un archivo `.env` en la raíz tomando como referencia `.env.example` deberías ver algo así:
-```env
-PORT=3000
-DATABASE_URL=postgres://usuario:password@localhost:5432/mechanic_saas
-JWT_SECRET=tu_clave_secreta
-```
-
-(Reemplaza los campos con tus propias claves)
-
-4. Crea la base de datos `mechanic_saas` en PostgreSQL y ejecuta el script de tablas ubicado en `database/schema.sql`.
-
-5. Inicia el servidor en modo desarrollo:
-```bash
-npm run dev
-```
-
-Una vez levantado, puedes probar los endpoints actuales desde Postman o SoftUI en `http://localhost:3000`.
+| Prefijo | Responsabilidad |
+| :--- | :--- |
+| `/` | Autenticación (`POST /login`, `POST /register`, `POST /register-customer`) |
+| `/dashboard` | Resumen de métricas, prioridades y actividad reciente por rol |
+| `/workShop` | Información del taller activo |
+| `/member` | Gestión de equipo interno (`admin`, `mechanic`) y desactivación |
+| `/clients` | Directorio de clientes y vinculación por código único o WhatsApp |
+| `/vehicles` | Registro y consulta de vehículos por cliente |
+| `/workOrder` | Creación, listado y consulta de órdenes (incluye `/my-orders` para clientes) |
+| `/workSessionOrder` | Seguimiento técnico, diagnóstico, reasignación y cierre de sesiones |
+| `/budgets` | Revisiones de presupuesto, validación administrativa y respuestas de cliente |
+| `/workOrderItems` | Ítems detallados por revisión de presupuesto |
+| `/payments` | Registro de abonos y cálculo de saldo autorizado/pendiente |
+| `/notifications` | Consulta y marcado de notificaciones leídas |
