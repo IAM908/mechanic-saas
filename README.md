@@ -5,7 +5,7 @@
 > **Versión:** `v1.0.0-rc.1` (Release Candidate)  
 > **Estado:** Funcional end-to-end para pruebas piloto y demostración. Las funcionalidades principales de backend, base de datos y paneles web están integradas; restan ajustes menores de endurecimiento previo a `v1.0.0`, aún no se encuentra en algún hosting.
 
-![Vista previa de Mechanic SaaS - LandingPage Cliente](https://imgur.com/TwbLcGw.png)
+![Vista previa de Mechanic SaaS - LandingPage Cliente](https://imgur.com/KkFVg56.png)
 
 ## Descripción
 
@@ -38,15 +38,15 @@ El sistema adopta un **modelo híbrido de atención al cliente**:
 
 | Prefijo | Responsabilidad |
 | :--- | :--- |
-| `/` | Autenticación (`POST /login`, `POST /register`, `POST /register-customer`) |
+| `/` | Inicio de sesión y registro de talleres y clientes independientes (`POST /login`, `POST /register`, `POST /register-customer`) |
 | `/dashboard` | Resumen de métricas, prioridades y actividad reciente por rol |
-| `/workShop` | Información del taller activo |
-| `/member` | Gestión de equipo interno (`admin`, `mechanic`) y desactivación |
-| `/clients` | Directorio de clientes y vinculación por código único o WhatsApp |
-| `/vehicles` | Registro y consulta de vehículos por cliente |
-| `/workOrder` | Creación, listado y consulta de órdenes (incluye `/my-orders` para clientes) |
-| `/workSessionOrder` | Seguimiento técnico, diagnóstico, reasignación y cierre de sesiones |
-| `/budgets` | Revisiones de presupuesto, validación administrativa y respuestas de cliente |
-| `/workOrderItems` | Ítems detallados por revisión de presupuesto |
-| `/payments` | Registro de abonos y cálculo de saldo autorizado/pendiente |
-| `/notifications` | Consulta y marcado de notificaciones leídas |
+| `/workShop` | Consulta y creación de información del taller (`owner`/`admin`) |
+| `/member` | Alta, consulta, edición y desactivación del equipo interno (`admin`, `mechanic`) |
+| `/clients` | Directorio de clientes y vinculación por código único (`MEC-XXXXXX`) o WhatsApp |
+| `/vehicles` | Registro y consulta de vehículos asociados a cada cliente |
+| `/workOrder` | Creación, listado y consulta de órdenes (incluye `/my-orders` para el portal de clientes) |
+| `/workSessionOrder` | Máquina de estados técnica, diagnóstico, reasignación de mecánico y cierre de sesiones |
+| `/budgets` | Revisiones de presupuesto, validación administrativa y aprobación/rechazo (portal o WhatsApp) |
+| `/workOrderItems` | Gestión de ítems por revisión (consulta, alta, edición, baja y recálculo automático del total) |
+| `/payments` | Registro transaccional de abonos y cálculo de saldo autorizado y pendiente |
+| `/notifications` | Consulta de notificaciones, contador de no leídas y marcado individual o masivo |
