@@ -1,4 +1,6 @@
-<img width="1841" height="1032" alt="image" src="https://github.com/user-attachments/assets/b109af3c-dc64-4a59-a76c-4856b38b64fb" /># Mechanic SaaS
+<img width="1841" height="1032" alt="image" src="https://github.com/user-attachments/assets/b109af3c-dc64-4a59-a76c-4856b38b64fb" />
+
+# Mechanic SaaS
 
 > **Versión:** `v1.0.0-rc.1` (Release Candidate)  
 > **Estado:** Funcional end-to-end para pruebas piloto y demostración. Las funcionalidades principales de backend, base de datos y paneles web están integradas; restan ajustes menores de endurecimiento previo a `v1.0.0`, aún no se encuentra en algún hosting.
@@ -14,7 +16,7 @@ El sistema adopta un **modelo híbrido de atención al cliente**:
 - **Clientes sin cuenta (WhatsApp):** Permiten registrar ingresos con número móvil, enviar el desglose del presupuesto vía WhatsApp y registrar su autorización desde administración.
 
 
-![Vista previa de Mechanic SaaS - Funcionalidades](https://imgur.com/MpwAyps)
+![Vista previa de Mechanic SaaS - Funcionalidades](https://imgur.com/MpwAyps.png)
 
 ## Funcionalidades principales
 
