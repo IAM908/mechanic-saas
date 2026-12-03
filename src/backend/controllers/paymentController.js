@@ -36,7 +36,6 @@ const getOrderFinancialSummary = async (dbClient, workOrderId) => {
     balance
   }
 }
-
 const getPaymentsByOrder = async (req, res) => {
   try {
     const { workOrderId } = req.params
@@ -51,17 +50,17 @@ const getPaymentsByOrder = async (req, res) => {
 
     const orderQuery =
       role === 'customer'
-        ? `SELECT wo.id
+        ? `SELECT wo.id, wo.business_id
            FROM work_orders wo
            JOIN customers c ON c.id = wo.customer_id
-           WHERE wo.id = $1 AND wo.business_id = $2 AND c.user_id = $3`
-        : `SELECT id
+           WHERE wo.id = $1 AND c.user_id = $2`
+        : `SELECT id, business_id
            FROM work_orders
            WHERE id = $1 AND business_id = $2`
 
     const orderParams =
       role === 'customer'
-        ? [Number(workOrderId), businessId, userId]
+        ? [Number(workOrderId), userId]
         : [Number(workOrderId), businessId]
 
     const orderCheck = await pool.query(orderQuery, orderParams)
@@ -73,6 +72,7 @@ const getPaymentsByOrder = async (req, res) => {
       })
     }
 
+    const orderBusinessId = orderCheck.rows[0].business_id
     const summary = await getOrderFinancialSummary(pool, workOrderId)
 
     const paymentsResult = await pool.query(
@@ -82,7 +82,7 @@ const getPaymentsByOrder = async (req, res) => {
        JOIN users u ON u.id = p.recorded_by
        WHERE p.work_order_id = $1 AND p.business_id = $2
        ORDER BY p.created_at DESC`,
-      [Number(workOrderId), businessId]
+      [Number(workOrderId), orderBusinessId]
     )
 
     return res.status(200).json({
@@ -100,6 +100,7 @@ const getPaymentsByOrder = async (req, res) => {
     })
   }
 }
+
 
 const createPayment = async (req, res) => {
   const { work_order_id, amount, payment_method } = req.body

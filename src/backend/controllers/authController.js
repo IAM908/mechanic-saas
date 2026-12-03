@@ -34,6 +34,7 @@ export const login = async (req, res) => {
                 email,
                 password_hash,
                 role,
+                customer_code,
                 is_active
             FROM users
             WHERE email = $1`,
@@ -73,7 +74,7 @@ export const login = async (req, res) => {
             },
             process.env.JWT_SECRET,
             {
-                expiresIn: '2h'
+                expiresIn: '200h'
             }
         )
 
@@ -85,7 +86,8 @@ export const login = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 role: user.role,
-                business_id: user.business_id
+                business_id: user.business_id,
+                customer_code: user.customer_code
             }
         })
     } catch (error) {

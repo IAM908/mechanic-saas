@@ -22,14 +22,14 @@ const getBudgetsByOrder = async (req, res) => {
         ? `SELECT wo.id
            FROM work_orders wo
            JOIN customers c ON c.id = wo.customer_id
-           WHERE wo.id = $1 AND wo.business_id = $2 AND c.user_id = $3`
+           WHERE wo.id = $1 AND c.user_id = $2`
         : `SELECT id
            FROM work_orders
            WHERE id = $1 AND business_id = $2`
 
     const orderParams =
       role === 'customer'
-        ? [Number(workOrderId), businessId, userId]
+        ? [Number(workOrderId), userId]
         : [Number(workOrderId), businessId]
 
     const orderCheck = await pool.query(orderQuery, orderParams)
@@ -318,7 +318,7 @@ const reviewBudgetByAdmin = async (req, res) => {
        FROM budget_revisions br
        JOIN work_orders wo ON wo.id = br.work_order_id
        WHERE br.id = $1 AND wo.business_id = $2
-       FOR UPDATE`,
+       FOR UPDATE OF br`,
       [Number(id), businessId]
     )
 
@@ -405,7 +405,7 @@ const reviewBudgetByAdmin = async (req, res) => {
 const respondBudgetByCustomer = async (req, res) => {
   const { id } = req.params
   const { decision, comments } = req.body
-  const { business_id: businessId, id: userId, role } = req.user
+  const { id: userId, role } = req.user
 
   if (!isValidId(id)) {
     return res.status(400).json({
@@ -433,9 +433,9 @@ const respondBudgetByCustomer = async (req, res) => {
        FROM budget_revisions br
        JOIN work_orders wo ON wo.id = br.work_order_id
        JOIN customers c ON c.id = wo.customer_id
-       WHERE br.id = $1 AND wo.business_id = $2 AND c.user_id = $3
-       FOR UPDATE`,
-      [Number(id), businessId, userId]
+       WHERE br.id = $1 AND c.user_id = $2
+       FOR UPDATE OF br`,
+      [Number(id), userId]
     )
 
     if (revisionResult.rows.length === 0) {
@@ -517,9 +517,139 @@ const respondBudgetByCustomer = async (req, res) => {
   }
 }
 
+const respondBudgetExternal = async (req, res) => {
+  const { id } = req.params
+  const { decision, comments } = req.body
+  const { business_id: businessId, id: userId } = req.user
+
+  if (!isValidId(id)) {
+    return res.status(400).json({
+      success: false,
+      message: 'El ID del presupuesto no es válido.'
+    })
+  }
+
+  if (!validDecisions.includes(decision)) {
+    return res.status(400).json({
+      success: false,
+      message: 'La decisión debe ser approved o rejected.'
+    })
+  }
+
+  const client = await pool.connect()
+  let transactionStarted = false
+
+  try {
+    await client.query('BEGIN')
+    transactionStarted = true
+
+    const revisionResult = await client.query(
+      `SELECT br.*, c.user_id AS customer_user_id
+       FROM budget_revisions br
+       JOIN work_orders wo ON wo.id = br.work_order_id
+       JOIN customers c ON c.id = wo.customer_id
+       WHERE br.id = $1 AND wo.business_id = $2
+       FOR UPDATE OF br`,
+      [Number(id), businessId]
+    )
+
+    if (revisionResult.rows.length === 0) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
+      return res.status(404).json({
+        success: false,
+        message: 'Presupuesto no encontrado en este taller.'
+      })
+    }
+
+    const revision = revisionResult.rows[0]
+
+    if (revision.customer_user_id !== null) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
+      return res.status(403).json({
+        success: false,
+        message: 'Este cliente tiene cuenta activa en Mechanic y debe responder desde su portal.'
+      })
+    }
+
+    if (revision.status !== 'pending_client') {
+      await client.query('ROLLBACK')
+      transactionStarted = false
+      return res.status(400).json({
+        success: false,
+        message: `Este presupuesto no está pendiente de respuesta del cliente (estado actual: ${revision.status}).`
+      })
+    }
+
+    const nextStatus = decision === 'approved' ? 'approved_client' : 'rejected'
+
+    const updatedRevision = await client.query(
+      `UPDATE budget_revisions
+       SET status = $1,
+           customer_responded_at = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [nextStatus, Number(id)]
+    )
+
+    const defaultComment =
+      decision === 'approved'
+        ? 'Aprobado por el cliente vía WhatsApp.'
+        : 'Rechazado por el cliente vía WhatsApp.'
+
+    const approvalResult = await client.query(
+      `INSERT INTO budget_approvals (
+        budget_revision_id,
+        user_id,
+        approver_role,
+        decision,
+        comments,
+        decided_at
+      )
+      VALUES ($1, $2, $3, $4, $5, NOW())
+      RETURNING *`,
+      [
+        Number(id),
+        userId,
+        'whatsapp',
+        decision,
+        typeof comments === 'string' && comments.trim() ? comments.trim() : defaultComment
+      ]
+    )
+
+    await client.query('COMMIT')
+    transactionStarted = false
+
+    return res.status(200).json({
+      success: true,
+      message:
+        decision === 'approved'
+          ? 'Aprobación vía WhatsApp registrada correctamente.'
+          : 'Rechazo vía WhatsApp registrado correctamente.',
+      data: {
+        revision: updatedRevision.rows[0],
+        approval: approvalResult.rows[0]
+      }
+    })
+  } catch (error) {
+    if (transactionStarted) {
+      await client.query('ROLLBACK')
+    }
+    console.error('Error al registrar respuesta externa:', error)
+    return res.status(500).json({
+      success: false,
+      message: 'Error interno al registrar la respuesta del cliente.'
+    })
+  } finally {
+    client.release()
+  }
+}
+
 export {
   getBudgetsByOrder,
   createBudgetRevision,
   reviewBudgetByAdmin,
-  respondBudgetByCustomer
+  respondBudgetByCustomer,
+  respondBudgetExternal
 }

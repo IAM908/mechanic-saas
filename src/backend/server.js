@@ -15,6 +15,7 @@ import workSessionOrder from './routes/workSessionRoutes.js'
 import workShopRouter from './routes/workshopRoutes.js'
 import notificationRoutes from './routes/notificationRoutes.js'
 import dashboardRoutes from './routes/dashboardRoutes.js'
+import paymentRoutes from './routes/paymentRoutes.js'
 
 const app = express()
 
@@ -33,6 +34,8 @@ app.use('/notifications', notificationRoutes)
 app.use('/budgets', budgetRoutes)
 app.use('/workOrderItems', workOrderItemRoutes)
 app.use('/dashboard', dashboardRoutes)
+app.use('/payments', paymentRoutes)
+
 
 const PORT = process.env.PORT || 5000
 

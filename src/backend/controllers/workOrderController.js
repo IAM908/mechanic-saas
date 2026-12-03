@@ -143,6 +143,71 @@ const createOrder = async (req, res) => {
     }
 }
 
+const getMyOrders = async (req, res) => {
+  try {
+    const userId = req.user.id
+
+    const result = await pool.query(
+      `SELECT wo.id,
+              wo.business_id,
+              wo.customer_id,
+              wo.vehicle_id,
+              wo.mechanic_id,
+              wo.description,
+              COALESCE(ls.status, wo.status) AS status,
+              ls.description AS diagnosis,
+              wo.created_at,
+              wo.updated_at,
+              b.name AS workshop_name,
+              b.phone AS workshop_phone,
+              c.name AS customer_name,
+              c.phone AS customer_phone,
+              v.plate,
+              v.brand,
+              v.model,
+              v.year,
+              u.name AS mechanic_name,
+              (
+                SELECT COALESCE(SUM(br.total_amount), 0)
+                FROM budget_revisions br
+                WHERE br.work_order_id = wo.id AND br.status = 'approved_client'
+              ) AS total_authorized,
+              (
+                SELECT COALESCE(SUM(p.amount), 0)
+                FROM payments p
+                WHERE p.work_order_id = wo.id
+              ) AS total_paid
+       FROM work_orders wo
+       JOIN customers c ON c.id = wo.customer_id
+       JOIN vehicles v ON v.id = wo.vehicle_id
+       JOIN businesses b ON b.id = wo.business_id
+       LEFT JOIN users u ON u.id = wo.mechanic_id
+       LEFT JOIN LATERAL (
+         SELECT ws.status, ws.description
+         FROM work_sessions ws
+         WHERE ws.work_order_id = wo.id
+         ORDER BY ws.created_at DESC, ws.id DESC
+         LIMIT 1
+       ) ls ON TRUE
+       WHERE c.user_id = $1
+       ORDER BY wo.created_at DESC`,
+      [userId]
+    )
+
+    return res.status(200).json({
+      success: true,
+      data: result.rows
+    })
+  } catch (error) {
+    console.error('Error al obtener las órdenes del cliente:', error)
+    return res.status(500).json({
+      success: false,
+      message: 'Error al obtener tus órdenes de reparación.'
+    })
+  }
+}
+
+
 const getOrderById = async (req, res) => {
     try {
         const businessId = req.user.business_id
@@ -189,4 +254,4 @@ const getOrderById = async (req, res) => {
     }
 }
 
-export { getOrder, createOrder, getOrderById }
+export { getOrder, createOrder, getOrderById, getMyOrders }

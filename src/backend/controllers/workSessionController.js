@@ -41,14 +41,15 @@ const allowedTransitions = {
 
 const isValidId = (value) => /^\d+$/.test(String(value)) && Number(value) >= 1
 
-const getSessionById = async (sessionId, businessId) => {
-  const result = await pool.query(
+const getSessionById = async (sessionId, businessId, dbClient = pool, lock = false) => {
+  const lockClause = lock ? ' FOR UPDATE OF ws' : ''
+  const result = await dbClient.query(
     `SELECT ws.*
      FROM work_sessions ws
      INNER JOIN work_orders wo
        ON wo.id = ws.work_order_id
      WHERE ws.id = $1
-       AND wo.business_id = $2`,
+       AND wo.business_id = $2${lockClause}`,
     [Number(sessionId), businessId]
   )
 
@@ -182,42 +183,68 @@ const getWorkSessionById = async (req, res) => {
 }
 
 const updateWorkSession = async (req, res) => {
+  const sessionId = req.params.id
+  const businessId = req.user.business_id
+  const { role, id: currentUserId } = req.user
+
+  if (!isValidId(sessionId)) {
+    return res.status(400).json({
+      message: 'El ID de la sesión no es válido.'
+    })
+  }
+
+  const { description, mechanic_id, status } = req.body
+
+  if (status !== undefined && !validStatuses.includes(status)) {
+    return res.status(400).json({
+      message: 'Estado no válido.',
+      validStatuses
+    })
+  }
+
+  if (description !== undefined && (typeof description !== 'string' || !description.trim())) {
+    return res.status(400).json({
+      message: 'La descripción no puede estar vacía.'
+    })
+  }
+
+  const client = await pool.connect()
+  let transactionStarted = false
+
   try {
-    const sessionId = req.params.id
-    const businessId = req.user.business_id
-    const { role, id: currentUserId } = req.user
+    await client.query('BEGIN')
+    transactionStarted = true
 
-    if (!isValidId(sessionId)) {
-      return res.status(400).json({
-        message: 'El ID de la sesión no es válido.'
-      })
-    }
-
-    const { description, mechanic_id, status } = req.body
-
-    const session = await getSessionById(sessionId, businessId)
+    const session = await getSessionById(sessionId, businessId, client, true)
 
     if (!session) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(404).json({
         message: 'Sesión no encontrada.'
       })
     }
 
     if (session.status === 'completed' || session.status === 'cancelled') {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(400).json({
         message: 'La sesión ya terminó y no puede modificarse.'
       })
     }
 
-    // Reglas de propiedad (Ownership) según el rol
     if (role === 'mechanic') {
       if (String(session.mechanic_id) !== String(currentUserId)) {
+        await client.query('ROLLBACK')
+        transactionStarted = false
         return res.status(403).json({
           message: 'Solo el mecánico asignado puede modificar esta sesión.'
         })
       }
 
       if (mechanic_id !== undefined) {
+        await client.query('ROLLBACK')
+        transactionStarted = false
         return res.status(403).json({
           message: 'No tienes permisos para reasignar mecánicos.'
         })
@@ -225,15 +252,10 @@ const updateWorkSession = async (req, res) => {
     }
 
     if ((role === 'owner' || role === 'admin') && status !== undefined && technicalStatuses.includes(status)) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(403).json({
         message: 'Solo el mecánico asignado puede cambiar el estado técnico de la reparación.'
-      })
-    }
-
-    if (status !== undefined && !validStatuses.includes(status)) {
-      return res.status(400).json({
-        message: 'Estado no válido.',
-        validStatuses
       })
     }
 
@@ -242,26 +264,24 @@ const updateWorkSession = async (req, res) => {
       status !== session.status &&
       !allowedTransitions[session.status].includes(status)
     ) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(400).json({
         message: `Transición no permitida: ${session.status} → ${status}.`,
         allowedNextStatuses: allowedTransitions[session.status]
       })
     }
 
-    if (description !== undefined && (typeof description !== 'string' || !description.trim())) {
-      return res.status(400).json({
-        message: 'La descripción no puede estar vacía.'
-      })
-    }
-
     if (mechanic_id !== undefined && mechanic_id !== null) {
       if (!isValidId(mechanic_id)) {
+        await client.query('ROLLBACK')
+        transactionStarted = false
         return res.status(400).json({
           message: 'El identificador del mecánico no es válido.'
         })
       }
 
-      const mechanicCheck = await pool.query(
+      const mechanicCheck = await client.query(
         `SELECT id
          FROM users
          WHERE id = $1 AND business_id = $2 AND role = 'mechanic' AND is_active = TRUE`,
@@ -269,6 +289,8 @@ const updateWorkSession = async (req, res) => {
       )
 
       if (mechanicCheck.rows.length === 0) {
+        await client.query('ROLLBACK')
+        transactionStarted = false
         return res.status(400).json({
           message: 'El mecánico no pertenece a este taller o está inactivo.'
         })
@@ -292,6 +314,8 @@ const updateWorkSession = async (req, res) => {
     }
 
     if (nextStatus === 'assigned' && !nextMechanicId) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(400).json({
         message: 'Debes asignar un mecánico para pasar a assigned.'
       })
@@ -301,6 +325,8 @@ const updateWorkSession = async (req, res) => {
       nextStatus !== session.status &&
       !allowedTransitions[session.status].includes(nextStatus)
     ) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(400).json({
         message: `Transición no permitida: ${session.status} → ${nextStatus}.`,
         allowedNextStatuses: allowedTransitions[session.status]
@@ -338,6 +364,8 @@ const updateWorkSession = async (req, res) => {
     }
 
     if (fields.length === 0) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(400).json({
         message: 'No se proporcionaron cambios.'
       })
@@ -351,7 +379,7 @@ const updateWorkSession = async (req, res) => {
     values.push(businessId)
     const businessPosition = values.length
 
-    const result = await pool.query(
+    const result = await client.query(
       `UPDATE work_sessions AS ws
        SET ${fields.join(', ')}
        FROM work_orders AS wo
@@ -363,38 +391,67 @@ const updateWorkSession = async (req, res) => {
     )
 
     if (result.rows.length === 0) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(404).json({
         message: 'No se pudo encontrar la sesión.'
       })
     }
+
+    await client.query(
+      `UPDATE work_orders
+       SET mechanic_id = $1,
+           status = $2,
+           updated_at = NOW()
+       WHERE id = $3 AND business_id = $4`,
+      [nextMechanicId, nextStatus, session.work_order_id, businessId]
+    )
+
+    await client.query('COMMIT')
+    transactionStarted = false
 
     return res.status(200).json({
       message: 'Sesión actualizada correctamente.',
       session: result.rows[0]
     })
   } catch (error) {
+    if (transactionStarted) {
+      await client.query('ROLLBACK')
+    }
     console.error('Error al actualizar la sesión:', error)
 
     return res.status(500).json({
       message: 'Error interno al actualizar la sesión.'
     })
+  } finally {
+    client.release()
   }
 }
 
 const finishWorkSession = async (req, res) => {
+  if (!isValidId(req.params.id)) {
+    return res.status(400).json({
+      message: 'El ID de la sesión no es válido.'
+    })
+  }
+
+  const client = await pool.connect()
+  let transactionStarted = false
+
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({
-        message: 'El ID de la sesión no es válido.'
-      })
-    }
+    await client.query('BEGIN')
+    transactionStarted = true
 
     const session = await getSessionById(
       req.params.id,
-      req.user.business_id
+      req.user.business_id,
+      client,
+      true
     )
 
     if (!session) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(404).json({
         message: 'Sesión no encontrada.'
       })
@@ -404,19 +461,23 @@ const finishWorkSession = async (req, res) => {
       req.user.role !== 'mechanic' ||
       String(session.mechanic_id) !== String(req.user.id)
     ) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(403).json({
         message: 'Solo el mecánico asignado puede finalizar esta sesión.'
       })
     }
 
     if (session.status !== 'review') {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(400).json({
         message: 'La sesión debe estar en revisión antes de completarse.',
         currentStatus: session.status
       })
     }
 
-    const result = await pool.query(
+    const result = await client.query(
       `UPDATE work_sessions AS ws
        SET status = 'completed',
            ended_at = NOW(),
@@ -431,21 +492,39 @@ const finishWorkSession = async (req, res) => {
     )
 
     if (result.rows.length === 0) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
       return res.status(409).json({
         message: 'La sesión cambió de estado. Consulta su estado actual.'
       })
     }
+
+    await client.query(
+      `UPDATE work_orders
+       SET status = 'completed',
+           updated_at = NOW()
+       WHERE id = $1 AND business_id = $2`,
+      [session.work_order_id, req.user.business_id]
+    )
+
+    await client.query('COMMIT')
+    transactionStarted = false
 
     return res.status(200).json({
       message: 'Sesión completada correctamente.',
       session: result.rows[0]
     })
   } catch (error) {
+    if (transactionStarted) {
+      await client.query('ROLLBACK')
+    }
     console.error('Error al finalizar la sesión:', error)
 
     return res.status(500).json({
       message: 'Error interno al finalizar la sesión.'
     })
+  } finally {
+    client.release()
   }
 }
 

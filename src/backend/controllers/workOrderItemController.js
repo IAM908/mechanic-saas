@@ -24,7 +24,6 @@ const recalculateRevisionTotal = async (dbClient, revisionId) => {
 
   return updatedRevision.rows[0]
 }
-
 const getItemsByOrder = async (req, res) => {
   try {
     const { workOrderId } = req.params
@@ -42,14 +41,14 @@ const getItemsByOrder = async (req, res) => {
         ? `SELECT wo.id
            FROM work_orders wo
            JOIN customers c ON c.id = wo.customer_id
-           WHERE wo.id = $1 AND wo.business_id = $2 AND c.user_id = $3`
+           WHERE wo.id = $1 AND c.user_id = $2`
         : `SELECT id
            FROM work_orders
            WHERE id = $1 AND business_id = $2`
 
     const orderParams =
       role === 'customer'
-        ? [Number(workOrderId), businessId, userId]
+        ? [Number(workOrderId), userId]
         : [Number(workOrderId), businessId]
 
     const orderCheck = await pool.query(orderQuery, orderParams)
@@ -87,6 +86,7 @@ const getItemsByOrder = async (req, res) => {
     })
   }
 }
+
 
 const addItemToRevision = async (req, res) => {
   const { budget_revision_id, item_type, description, quantity, unit_price } = req.body

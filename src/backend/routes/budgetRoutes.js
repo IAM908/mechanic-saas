@@ -3,7 +3,8 @@ import {
   getBudgetsByOrder,
   createBudgetRevision,
   reviewBudgetByAdmin,
-  respondBudgetByCustomer
+  respondBudgetByCustomer,
+  respondBudgetExternal
 } from '../controllers/budgetController.js'
 import authenticate from '../middleware/authenticate.js'
 import requireRoles from '../middleware/requireRoles.js'
@@ -36,6 +37,13 @@ router.patch(
   authenticate,
   requireRoles('customer'),
   respondBudgetByCustomer
+)
+
+router.patch(
+  '/:id/external-response',
+  authenticate,
+  requireRoles('owner', 'admin'),
+  respondBudgetExternal
 )
 
 export default router

@@ -1,10 +1,11 @@
-
-import React, { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { apiRequest, getHomeRouteByRole, saveSession } from '../../services/api'
 
 const Register = () => {
   const [formData, setFormData] = useState({
     business_name: '',
+    business_phone: '',
     name: '',
     email: '',
     password: '',
@@ -13,6 +14,9 @@ const Register = () => {
 
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  const navigate = useNavigate()
 
   const handleChange = (e) => {
     const { name, value } = e.target
@@ -25,7 +29,7 @@ const Register = () => {
     setError('')
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
 
     if (formData.password !== formData.confirmPassword) {
@@ -33,9 +37,38 @@ const Register = () => {
       return
     }
 
-    const { confirmPassword, ...data } = formData
+    setError('')
+    setLoading(true)
 
-    console.log(data)
+    try {
+      const data = await apiRequest('/register', {
+        method: 'POST',
+        auth: false,
+        body: {
+          business_name: formData.business_name.trim(),
+          business_phone: formData.business_phone.trim(),
+          name: formData.name.trim(),
+          email: formData.email.trim(),
+          password: formData.password
+        }
+      })
+
+      if (data?.token && data?.user) {
+        saveSession(data.token, data.user)
+        navigate(getHomeRouteByRole(data.user.role), { replace: true })
+      } else {
+        navigate('/login', {
+          replace: true,
+          state: {
+            message: 'Taller registrado correctamente. Inicia sesión con tu nueva cuenta.'
+          }
+        })
+      }
+    } catch (err) {
+      setError(err.message || 'No se pudo registrar el taller. Intenta nuevamente.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const inputClass = `
@@ -49,10 +82,7 @@ const Register = () => {
 
   return (
     <main className="min-h-screen bg-white grid lg:grid-cols-2">
-
-      {/* Panel de presentación */}
       <section className="relative hidden lg:flex min-h-screen flex-col justify-between overflow-hidden bg-[#101629] p-12 xl:p-16 text-white">
-
         <div
           className="absolute inset-0 opacity-25 bg-cover bg-center"
           style={{
@@ -100,7 +130,6 @@ const Register = () => {
           </p>
 
           <div className="mt-12 space-y-6">
-
             {[
               {
                 number: '01',
@@ -133,24 +162,19 @@ const Register = () => {
                 </div>
               </div>
             ))}
-
           </div>
         </div>
 
         <div className="relative z-10 flex items-center justify-between text-xs text-zinc-500">
-          <span>mechanic. © 2026</span>
+          <span>mechanic. © {new Date().getFullYear()}</span>
           <span>Construido para talleres modernos.</span>
         </div>
-
       </section>
 
-      {/* Panel de registro */}
       <section className="min-h-screen flex items-center justify-center px-6 py-12 sm:px-12 lg:px-10 xl:px-20 bg-[#fafbfe] relative overflow-hidden">
-
         <div className="absolute -top-40 -right-40 w-96 h-96 bg-indigo-100/60 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 w-full max-w-[440px]">
-
           <div className="flex items-center justify-between mb-12 lg:hidden">
             <Link to="/" className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center">
@@ -182,7 +206,6 @@ const Register = () => {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
-
             <div>
               <label className="block text-sm font-medium text-zinc-700 mb-2">
                 Nombre del taller
@@ -201,6 +224,27 @@ const Register = () => {
 
             <div>
               <label className="block text-sm font-medium text-zinc-700 mb-2">
+                Teléfono móvil del taller (WhatsApp)
+              </label>
+
+              <input
+                type="tel"
+                name="business_phone"
+                value={formData.business_phone}
+                onChange={handleChange}
+                placeholder="Ej. 8095551234"
+                autoComplete="tel"
+                required
+                className={inputClass}
+              />
+
+              <p className="mt-1.5 text-xs text-zinc-400">
+                Debe contar con WhatsApp activo para enviar presupuestos y avisos a clientes sin cuenta.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-zinc-700 mb-2">
                 Nombre del propietario
               </label>
 
@@ -210,6 +254,7 @@ const Register = () => {
                 value={formData.name}
                 onChange={handleChange}
                 placeholder="Tu nombre completo"
+                autoComplete="name"
                 required
                 className={inputClass}
               />
@@ -226,6 +271,7 @@ const Register = () => {
                 value={formData.email}
                 onChange={handleChange}
                 placeholder="nombre@correo.com"
+                autoComplete="email"
                 required
                 className={inputClass}
               />
@@ -243,6 +289,7 @@ const Register = () => {
                   value={formData.password}
                   onChange={handleChange}
                   placeholder="Mínimo 8 caracteres"
+                  autoComplete="new-password"
                   minLength={8}
                   required
                   className={`${inputClass} pr-12`}
@@ -279,6 +326,7 @@ const Register = () => {
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 placeholder="Vuelve a escribir tu contraseña"
+                autoComplete="new-password"
                 minLength={8}
                 required
                 className={inputClass}
@@ -286,21 +334,23 @@ const Register = () => {
             </div>
 
             {error && (
-              <p className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-4 py-3">
+              <p role="alert" className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-4 py-3">
                 {error}
               </p>
             )}
 
             <button
               type="submit"
-              className="w-full h-12 mt-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-sm font-semibold transition-all duration-200 shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2"
+              disabled={loading}
+              className="w-full h-12 mt-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-sm font-semibold transition-all duration-200 shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Crear cuenta
-              <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4">
-                <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              {loading ? 'Registrando taller...' : 'Crear cuenta'}
+              {!loading && (
+                <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4">
+                  <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
             </button>
-
           </form>
 
           <div className="flex items-center gap-4 my-7">
@@ -319,10 +369,8 @@ const Register = () => {
           <p className="text-xs text-center text-zinc-400 mt-8 leading-relaxed">
             Al crear una cuenta, aceptas nuestros términos y condiciones.
           </p>
-
         </div>
       </section>
-
     </main>
   )
 }

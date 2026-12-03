@@ -1,71 +1,146 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import {
-  initialDemoOrders,
-  computeOrderFinancials,
-  formatRD
-} from '../admin/taller.jsx'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { apiRequest, clearSession, getStoredUser } from '../services/api.js'
 
-const STORAGE_KEY = 'mechanic_saas_orders_v1'
-
-const statusMap = {
+const STATUS_META = {
   pending: {
     label: 'Recibido',
-    badge: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-    dot: 'border-amber-500',
-    step: 0
+    pill: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20',
+    dot: 'bg-amber-500',
+    step: 0,
+    note: 'Tu vehículo fue registrado en recepción y pronto será asignado a un mecánico.'
   },
   assigned: {
     label: 'Mecánico asignado',
-    badge: 'bg-[#eff4fe] text-[#2c6ecb] border border-[#d6e3fb]',
-    dot: 'border-[#2c6ecb]',
-    step: 0
+    pill: 'bg-blue-500/15 text-blue-300 border-blue-400/30',
+    badge: 'bg-blue-50 text-blue-700 ring-blue-600/20',
+    dot: 'bg-blue-500',
+    step: 0,
+    note: 'Ya hay un mecánico asignado listo para comenzar la inspección.'
   },
   in_progress: {
     label: 'En reparación',
-    badge: 'bg-[#eff4fe] text-[#2c6ecb] border border-[#d6e3fb]',
-    dot: 'border-[#2c6ecb]',
-    step: 1
+    pill: 'bg-blue-500/20 text-blue-200 border-blue-400/35',
+    badge: 'bg-blue-50 text-blue-700 ring-blue-600/20',
+    dot: 'bg-blue-500',
+    pulse: true,
+    step: 1,
+    note: 'Tu vehículo está siendo trabajado activamente en el taller.'
   },
   paused: {
     label: 'En pausa',
-    badge: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-    dot: 'border-amber-500',
+    pill: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20',
+    dot: 'bg-amber-500',
     step: 1,
     note: 'La reparación está temporalmente en pausa y se retomará en breve.'
   },
   waiting_parts: {
     label: 'Esperando piezas',
-    badge: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-    dot: 'border-amber-500',
+    pill: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20',
+    dot: 'bg-amber-500',
     step: 1,
-    note: 'Estamos esperando las piezas necesarias para continuar con la reparación.'
+    note: 'El taller está esperando la llegada de repuestos para continuar.'
   },
   waiting_approval: {
     label: 'Esperando tu autorización',
-    badge: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-    dot: 'border-amber-500',
+    pill: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
+    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20',
+    dot: 'bg-amber-500',
+    pulse: true,
     step: 1,
-    note: 'Necesitamos tu aprobación en el presupuesto adicional para continuar.'
+    note: 'Hay un presupuesto pendiente de tu aprobación para seguir adelante.'
   },
   review: {
     label: 'En revisión final',
-    badge: 'bg-[#eff4fe] text-[#2c6ecb] border border-[#d6e3fb]',
-    dot: 'border-[#2c6ecb]',
-    step: 1,
-    note: 'El mecánico está verificando que la reparación haya quedado perfecta.'
+    pill: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/35',
+    badge: 'bg-indigo-50 text-indigo-700 ring-indigo-600/20',
+    dot: 'bg-indigo-500',
+    step: 2,
+    note: 'El mecánico está realizando pruebas finales antes de entregar tu carro.'
   },
   completed: {
-    label: 'Completado',
-    badge: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
-    dot: 'border-emerald-500',
-    step: 2
+    label: 'Listo para entrega',
+    pill: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35',
+    badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+    dot: 'bg-emerald-500',
+    step: 3,
+    note: 'Tu reparación finalizó. Ya puedes pasar por el taller a retirar tu vehículo.'
   },
   cancelled: {
     label: 'Cancelada',
-    badge: 'bg-rose-50 text-rose-700 border border-rose-200/80',
-    dot: 'border-rose-500',
-    step: -1
+    pill: 'bg-rose-500/20 text-rose-300 border-rose-400/35',
+    badge: 'bg-rose-50 text-rose-700 ring-rose-600/20',
+    dot: 'bg-rose-500',
+    step: -1,
+    note: 'Esta orden de trabajo fue cancelada.'
   }
+}
+
+const ITEM_TYPE_LABELS = {
+  part: 'Repuesto',
+  labor: 'Mano de obra',
+  service: 'Servicio'
+}
+
+const PAYMENT_METHOD_LABELS = {
+  cash: 'Efectivo',
+  transfer: 'Transferencia',
+  card: 'Tarjeta'
+}
+
+const BUDGET_STATUS_META = {
+  pending_client: {
+    label: 'Esperando tu respuesta',
+    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20'
+  },
+  approved_client: {
+    label: 'Aprobado',
+    badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+  },
+  rejected: {
+    label: 'Rechazado',
+    badge: 'bg-rose-50 text-rose-700 ring-rose-600/20'
+  }
+}
+
+const formatRD = (amount) =>
+  `RD$ ${Number(amount || 0).toLocaleString('es-DO', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2
+  })}`
+
+const formatDate = (value) => {
+  if (!value) return 'Reciente'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value)
+  return new Intl.DateTimeFormat('es-DO', {
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit'
+  }).format(date)
+}
+
+const getInitials = (name) =>
+  (name || 'CL')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('')
+
+const getVehicleImageUrl = (brand, model) => {
+  if (!brand || !model) return ''
+  return `https://carapi.trustcar.info/getImage?make=${encodeURIComponent(brand)}&model=${encodeURIComponent(model)}`
+}
+
+const cleanPhoneForWhatsApp = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '')
+  if (!digits) return ''
+  return digits.length === 10 ? `1${digits}` : digits
 }
 
 function Icon({ name, size = 18, className = '' }) {
@@ -97,51 +172,58 @@ function Icon({ name, size = 18, className = '' }) {
       </>
     ),
     check: <polyline points="20 6 9 17 4 12" />,
-    cross: (
+    close: (
       <>
         <line x1="18" y1="6" x2="6" y2="18" />
         <line x1="6" y1="6" x2="18" y2="18" />
       </>
     ),
-    clock: (
+    copy: (
       <>
-        <circle cx="12" cy="12" r="10" />
-        <polyline points="12 6 12 12 16 14" />
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
       </>
     ),
-    calendar: (
+    logout: (
       <>
-        <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-        <line x1="16" y1="2" x2="16" y2="6" />
-        <line x1="8" y1="2" x2="8" y2="6" />
-        <line x1="3" y1="10" x2="21" y2="10" />
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <polyline points="16 17 21 12 16 7" />
+        <line x1="21" y1="12" x2="9" y2="12" />
       </>
     ),
-    headset: (
+    refresh: (
       <>
-        <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-        <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+        <path d="M3 12a9 9 0 0 1 15.5-6.3L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-15.5 6.3L3 16" />
+        <path d="M8 16H3v5" />
       </>
     ),
-    arrowRight: <path d="M5 12h14m-6-6 6 6-6 6" />,
     wrench: (
       <path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3z" />
     ),
-    tag: (
+    shield: (
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    ),
+    receipt: (
       <>
-        <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
-        <circle cx="7" cy="7" r=".5" fill="currentColor" />
+        <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+        <path d="M8 7h8M8 11h8M8 15h5" />
       </>
     ),
-    chevronUpDown: <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />,
-    brandToyota: (
-      <>
-        <ellipse cx="12" cy="12" rx="10" ry="7" />
-        <ellipse cx="12" cy="10" rx="4.5" ry="3.2" />
-        <path d="M12 6.8v10.4" />
-      </>
+    phone: (
+      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
     ),
-    menu: <path d="M4 6h16M4 12h16M4 18h16" />
+    arrowRight: <path d="M5 12h14m-6-6 6 6-6 6" />,
+    menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+    qr: (
+      <>
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <path d="M14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 18v3" />
+      </>
+    )
   }
 
   return (
@@ -163,140 +245,353 @@ function Icon({ name, size = 18, className = '' }) {
 }
 
 function StatusBadge({ status }) {
-  const item = statusMap[status] || statusMap.pending
-
+  const meta = STATUS_META[status] || STATUS_META.pending
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${item.badge}`}>
-      <span className={`h-1.5 w-1.5 rounded-full border-[1.5px] ${item.dot} bg-transparent`} />
-      {item.label}
+    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${meta.badge}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${meta.dot} ${meta.pulse ? 'animate-pulse' : ''}`} />
+      {meta.label}
     </span>
   )
 }
 
+function VehicleArtwork({ brand, model, alt, className = 'max-h-44' }) {
+  const [failed, setFailed] = useState(false)
+  const src = getVehicleImageUrl(brand, model)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [brand, model])
+
+  if (!src || failed) {
+    return (
+      <div className="flex h-36 w-full flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-neutral-400">
+        <Icon name="car" size={44} className="opacity-70" />
+        <span className="mt-2 text-xs font-medium text-neutral-400">
+          {brand} {model}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className={`${className} w-full object-contain drop-shadow-[0_24px_24px_rgba(0,0,0,0.75)] transition-transform duration-300`}
+    />
+  )
+}
+
 function CustomerUI() {
-  const [orders, setOrders] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY)
-      return saved ? JSON.parse(saved) : initialDemoOrders
-    } catch {
-      return initialDemoOrders
-    }
+  const navigate = useNavigate()
+  const storedUser = useMemo(() => getStoredUser(), [])
+
+  const [orders, setOrders] = useState([])
+  const [selectedId, setSelectedId] = useState(null)
+  const [budgets, setBudgets] = useState([])
+  const [paymentsData, setPaymentsData] = useState({
+    summary: { total_authorized: 0, total_paid: 0, balance: 0 },
+    payments: []
   })
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(orders))
-    } catch {}
-  }, [orders])
-
-  useEffect(() => {
-    const syncAcrossTabs = (e) => {
-      if (e.key === STORAGE_KEY && e.newValue) {
-        try {
-          setOrders(JSON.parse(e.newValue))
-        } catch {}
-      }
-    }
-    window.addEventListener('storage', syncAcrossTabs)
-    return () => window.removeEventListener('storage', syncAcrossTabs)
-  }, [])
+  const [notifications, setNotifications] = useState([])
 
   const [page, setPage] = useState('Inicio')
-  const [selectedId, setSelectedId] = useState(orders[0]?.id)
+  const [detailTab, setDetailTab] = useState('presupuestos')
   const [mobileMenu, setMobileMenu] = useState(false)
-  const [confirmModal, setConfirmModal] = useState(null)
+  const [showNotifications, setShowNotifications] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [toast, setToast] = useState(null)
 
-  const selectedVehicle = useMemo(
-    () => orders.find((v) => v.id === selectedId) || orders[0],
+  const [loadingOrders, setLoadingOrders] = useState(true)
+  const [loadingDetail, setLoadingDetail] = useState(false)
+  const [errorMessage, setErrorMessage] = useState('')
+
+  const [confirmModal, setConfirmModal] = useState(null)
+  const [decisionComment, setDecisionComment] = useState('')
+  const [submittingDecision, setSubmittingDecision] = useState(false)
+
+  const showToast = useCallback((text, tone = 'dark') => {
+    setToast({ text, tone })
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 3200)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const loadOrdersAndNotifications = useCallback(async () => {
+    setLoadingOrders(true)
+    setErrorMessage('')
+
+    try {
+      const [ordersRes, notifRes] = await Promise.all([
+        apiRequest('/workOrder/my-orders'),
+        apiRequest('/notifications').catch(() => ({ notifications: [] }))
+      ])
+
+      const rows = Array.isArray(ordersRes?.data) ? ordersRes.data : []
+      setOrders(rows)
+      setSelectedId((prev) => {
+        if (prev && rows.some((row) => row.id === prev)) return prev
+        return rows[0]?.id ?? null
+      })
+      setNotifications(Array.isArray(notifRes?.notifications) ? notifRes.notifications : [])
+    } catch (err) {
+      setErrorMessage(err.message || 'No pudimos cargar tus vehículos en este momento.')
+    } finally {
+      setLoadingOrders(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadOrdersAndNotifications()
+  }, [loadOrdersAndNotifications])
+
+  const loadOrderDetails = useCallback(async (orderId) => {
+    if (!orderId) {
+      setBudgets([])
+      setPaymentsData({
+        summary: { total_authorized: 0, total_paid: 0, balance: 0 },
+        payments: []
+      })
+      return
+    }
+
+    setLoadingDetail(true)
+    try {
+      const [budgetsRes, paymentsRes] = await Promise.all([
+        apiRequest(`/budgets/order/${orderId}`),
+        apiRequest(`/payments/order/${orderId}`)
+      ])
+
+      setBudgets(Array.isArray(budgetsRes?.data) ? budgetsRes.data : [])
+      setPaymentsData(
+        paymentsRes?.data || {
+          summary: { total_authorized: 0, total_paid: 0, balance: 0 },
+          payments: []
+        }
+      )
+    } catch (err) {
+      showToast(err.message || 'No se pudieron cargar los presupuestos y pagos.', 'error')
+    } finally {
+      setLoadingDetail(false)
+    }
+  }, [showToast])
+
+  useEffect(() => {
+    if (selectedId) {
+      loadOrderDetails(selectedId)
+    }
+  }, [selectedId, loadOrderDetails])
+
+  const selectedOrder = useMemo(
+    () => orders.find((order) => order.id === selectedId) || orders[0] || null,
     [orders, selectedId]
   )
 
-  const historyVehicles = useMemo(
-    () => orders.filter((v) => ['completed', 'cancelled'].includes(v.status)),
+  const activeOrders = useMemo(
+    () => orders.filter((order) => !['completed', 'cancelled'].includes(order.status)),
     [orders]
   )
 
-  const financials = useMemo(
-    () => computeOrderFinancials(selectedVehicle),
-    [selectedVehicle]
+  const historyOrders = useMemo(
+    () => orders.filter((order) => ['completed', 'cancelled'].includes(order.status)),
+    [orders]
   )
 
-  // Solo propuestas que la secretaria/admin ya confirmó enviar al cliente
-  const pendingClientProposals = useMemo(
-    () => (selectedVehicle.proposals || []).filter((p) => p.status === 'pending_client'),
-    [selectedVehicle]
+  const pendingBudgets = useMemo(
+    () => budgets.filter((rev) => rev.status === 'pending_client'),
+    [budgets]
   )
 
-  const visibleProposals = useMemo(
-    () => (selectedVehicle.proposals || []).filter((p) => p.status !== 'pending_admin'),
-    [selectedVehicle]
+  const unreadCount = useMemo(
+    () => notifications.filter((item) => !item.is_read).length,
+    [notifications]
   )
 
-  const handleConfirmProposalDecision = () => {
+  const financials = useMemo(() => {
+    if (paymentsData?.summary) {
+      const authorized = Number(paymentsData.summary.total_authorized || 0)
+      const paid = Number(paymentsData.summary.total_paid || 0)
+      const balance = Number(paymentsData.summary.balance || Math.max(0, authorized - paid))
+      const percentPaid = authorized > 0 ? Math.min(100, Math.round((paid / authorized) * 100)) : 0
+      return { authorized, paid, balance, percentPaid }
+    }
+
+    const authorized = Number(selectedOrder?.total_authorized || 0)
+    const paid = Number(selectedOrder?.total_paid || 0)
+    const balance = Math.max(0, authorized - paid)
+    const percentPaid = authorized > 0 ? Math.min(100, Math.round((paid / authorized) * 100)) : 0
+    return { authorized, paid, balance, percentPaid }
+  }, [paymentsData, selectedOrder])
+
+  const handleCopyCode = async () => {
+    if (!storedUser?.customer_code) return
+    try {
+      await navigator.clipboard.writeText(storedUser.customer_code)
+      setCopied(true)
+      showToast('Código copiado al portapapeles.')
+      setTimeout(() => setCopied(false), 2200)
+    } catch {
+      showToast('No se pudo copiar automáticamente.', 'error')
+    }
+  }
+
+  const handleLogout = () => {
+    clearSession()
+    navigate('/clientes/login', { replace: true })
+  }
+
+  const handleMarkNotificationRead = async (notificationId) => {
+    try {
+      await apiRequest(`/notifications/${notificationId}/read`, { method: 'PATCH' })
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === notificationId ? { ...item, is_read: true } : item))
+      )
+    } catch {}
+  }
+
+  const handleMarkAllRead = async () => {
+    try {
+      await apiRequest('/notifications/read-all', { method: 'PATCH' })
+      setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })))
+    } catch {}
+  }
+
+  const handleConfirmDecision = async () => {
     if (!confirmModal) return
-    const { proposal, decision } = confirmModal
-    const nextStatus = decision === 'approve' ? 'approved_client' : 'rejected'
+    setSubmittingDecision(true)
 
-    setOrders((prev) =>
-      prev.map((order) => {
-        if (order.id !== selectedVehicle.id) return order
-        return {
-          ...order,
-          proposals: (order.proposals || []).map((p) =>
-            p.id === proposal.id ? { ...p, status: nextStatus } : p
-          ),
-          history: [
-            {
-              id: `H-${Date.now()}`,
-              text:
-                decision === 'approve'
-                  ? `Cliente aprobó "${proposal.title}" (${formatRD(proposal.amount)}).`
-                  : `Cliente rechazó "${proposal.title}".`,
-              time: 'Justo ahora'
-            },
-            ...(order.history || [])
-          ]
+    try {
+      await apiRequest(`/budgets/${confirmModal.budget.id}/customer-response`, {
+        method: 'PATCH',
+        body: {
+          decision: confirmModal.decision,
+          comments: decisionComment.trim() || undefined
         }
       })
-    )
-    setConfirmModal(null)
+
+      showToast(
+        confirmModal.decision === 'approved'
+          ? 'Presupuesto aprobado. El taller ya fue notificado.'
+          : 'Presupuesto rechazado correctamente.'
+      )
+
+      setConfirmModal(null)
+      setDecisionComment('')
+      await Promise.all([loadOrdersAndNotifications(), loadOrderDetails(selectedOrder?.id)])
+    } catch (err) {
+      showToast(err.message || 'No se pudo enviar tu respuesta.', 'error')
+    } finally {
+      setSubmittingDecision(false)
+    }
   }
 
   const navItems = [
-    { label: 'Inicio', icon: 'home' },
-    { label: 'Mis vehículos', icon: 'car' },
-    { label: 'Historial', icon: 'history' }
+    { label: 'Inicio', short: 'Inicio', icon: 'home' },
+    { label: 'Mis vehículos', short: 'Vehículos', icon: 'car' },
+    { label: 'Historial', short: 'Historial', icon: 'history' },
+    { label: 'Mi código', short: 'Código', icon: 'qr' }
   ]
 
-  const currentStep = statusMap[selectedVehicle.status]?.step ?? 0
-  const stages = [
-    { name: 'Recibido', sub: selectedVehicle.createdAt || 'Registrado' },
-    { name: 'En reparación', sub: statusMap[selectedVehicle.status]?.label || 'En proceso' },
-    { name: 'Finalizado', sub: selectedVehicle.status === 'completed' ? 'Listo para recoger' : 'Pendiente' }
+  const userName = storedUser?.name || 'Cliente'
+  const firstName = userName.split(' ')[0]
+  const customerCode = storedUser?.customer_code || 'SIN-CÓDIGO'
+
+  const statusMeta = STATUS_META[selectedOrder?.status] || STATUS_META.pending
+  const currentStep = statusMeta.step
+  const timelineSteps = [
+    { title: 'Recibido', sub: formatDate(selectedOrder?.created_at) },
+    { title: 'En reparación', sub: selectedOrder?.mechanic_name || 'Taller asignado' },
+    { title: 'Revisión final', sub: currentStep >= 2 ? 'Control de calidad' : 'Pendiente' },
+    { title: 'Entregable', sub: selectedOrder?.status === 'completed' ? 'Listo para retiro' : 'Pendiente' }
   ]
 
-  const latestHistory = selectedVehicle.history?.[0]
+  const whatsappNumber = cleanPhoneForWhatsApp(selectedOrder?.workshop_phone)
 
   return (
-    <div className="flex min-h-screen bg-[#fcfcfd] text-[#111] font-sans antialiased selection:bg-neutral-900 selection:text-white">
+    <div className="flex min-h-screen bg-[#f6f7f9] pb-20 text-[#111] antialiased selection:bg-[#111] selection:text-white md:pb-0">
+      {toast && (
+        <div
+          className={`fixed bottom-20 left-4 right-4 z-[130] flex items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl sm:bottom-6 sm:left-auto sm:right-6 ${
+            toast.tone === 'error' ? 'bg-rose-600 text-white' : 'bg-[#131518] text-white'
+          }`}
+        >
+          <span className={`h-2 w-2 rounded-full ${toast.tone === 'error' ? 'bg-white' : 'bg-emerald-400'}`} />
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {showNotifications && (
+        <div
+          className="fixed inset-0 z-30"
+          onClick={() => setShowNotifications(false)}
+        />
+      )}
+
       {mobileMenu && (
         <button
+          type="button"
           onClick={() => setMobileMenu(false)}
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] md:hidden"
+          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px] md:hidden"
           aria-label="Cerrar menú"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-60 shrink-0 flex-col justify-between border-r border-[#ededed] bg-white p-5 transition-transform md:sticky md:top-0 md:h-screen md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 shrink-0 flex-col justify-between border-r border-zinc-200/80 bg-white p-5 transition-transform duration-300 md:sticky md:top-0 md:h-screen md:translate-x-0 ${
           mobileMenu ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="space-y-8">
-          <div className="px-2 pt-1">
-            <span className="text-2xl font-bold tracking-tight text-[#111]">
-              Josefo<span className="text-[#888]">.</span>
-            </span>
+        <div className="space-y-6">
+          <div className="flex items-center justify-between px-2 pt-1">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#131518] text-white shadow-sm">
+                <Icon name="car" size={17} />
+              </div>
+              <div>
+                <span className="text-lg font-bold tracking-tight text-[#111]">
+                  mechanic<span className="text-[#2c6ecb]">.</span>
+                </span>
+                <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-400">
+                  Portal cliente
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenu(false)}
+              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 md:hidden"
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+
+          <div className="rounded-2xl bg-[#131518] p-4 text-white shadow-lg shadow-black/10">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400">
+                Tu código de cliente
+              </span>
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            </div>
+            <div className="mt-2.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-lg font-bold tracking-wider text-white">
+                {customerCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-white/20"
+              >
+                <Icon name={copied ? 'check' : 'copy'} size={13} />
+                {copied ? 'Copiado' : 'Copiar'}
+              </button>
+            </div>
+            <p className="mt-2.5 text-[11px] leading-relaxed text-neutral-400">
+              Muéstralo en recepción para vincular cualquier vehículo a tu cuenta.
+            </p>
           </div>
 
           <nav className="space-y-1">
@@ -305,596 +600,975 @@ function CustomerUI() {
               return (
                 <button
                   key={item.label}
+                  type="button"
                   onClick={() => {
                     setPage(item.label)
                     setMobileMenu(false)
                   }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                     active
-                      ? 'bg-[#f4f4f5] text-[#111]'
-                      : 'text-[#666] hover:bg-[#fafafa] hover:text-[#111]'
+                      ? 'bg-[#131518] text-white shadow-sm'
+                      : 'text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-900'
                   }`}
                 >
-                  <Icon name={item.icon} size={16} className={active ? 'text-[#111]' : 'text-[#888]'} />
-                  {item.label}
+                  <span className="flex items-center gap-3">
+                    <Icon name={item.icon} size={17} />
+                    {item.label}
+                  </span>
+                  {item.label === 'Mis vehículos' && orders.length > 0 && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        active ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-600'
+                      }`}
+                    >
+                      {orders.length}
+                    </span>
+                  )}
                 </button>
               )
             })}
           </nav>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl bg-[#f7f7f8] p-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#ebebeb] text-[11px] font-bold text-[#555]">
-              {selectedVehicle.client
-                .split(' ')
-                .map((n) => n[0])
-                .join('')}
+        <div className="space-y-2.5 border-t border-zinc-100 pt-4">
+          <div className="flex items-center gap-3 rounded-2xl bg-zinc-50 p-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eff4fe] text-xs font-bold text-[#2c6ecb]">
+              {getInitials(userName)}
             </div>
-            <div className="text-left">
-              <p className="text-xs font-semibold leading-tight text-[#111]">{selectedVehicle.client}</p>
-              <p className="text-[11px] text-[#888]">Cliente</p>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-zinc-900">{userName}</p>
+              <p className="truncate text-xs text-zinc-400">{storedUser?.email}</p>
             </div>
           </div>
-          <Icon name="chevronUpDown" size={14} className="text-[#888]" />
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white py-2.5 text-xs font-semibold text-zinc-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+          >
+            <Icon name="logout" size={15} />
+            Cerrar sesión
+          </button>
         </div>
       </aside>
 
-      <div className="flex flex-1 flex-col min-w-0">
-        <header className="flex h-14 items-center justify-between border-b border-[#ededed] bg-white px-4 sm:px-8">
-          <button
-            onClick={() => setMobileMenu(true)}
-            className="rounded-lg p-2 text-[#666] hover:bg-[#f5f5f5] md:hidden"
-            aria-label="Abrir menú"
-          >
-            <Icon name="menu" />
-          </button>
-
-          <div className="ml-auto flex items-center gap-3">
-            {pendingClientProposals.length > 0 && (
-              <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                {pendingClientProposals.length} por aprobar
-              </span>
-            )}
-            <button className="flex h-8 w-8 items-center justify-center rounded-full text-[#666] hover:bg-[#f5f5f5] transition">
-              <Icon name="bell" size={17} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-zinc-200/80 bg-white/90 px-4 backdrop-blur-xl sm:px-8">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 md:hidden"
+              aria-label="Abrir menú"
+            >
+              <Icon name="menu" size={18} />
             </button>
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ebebeb] text-[10px] font-bold text-[#555]">
-              {selectedVehicle.client
-                .split(' ')
-                .map((n) => n[0])
-                .join('')}
+
+            <div>
+              <p className="text-[11px] font-medium text-zinc-400">Hola, {firstName}</p>
+              <h1 className="text-base font-bold tracking-tight text-zinc-900 sm:text-lg">{page}</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {pendingBudgets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPage('Inicio')}
+                className="hidden items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 sm:inline-flex"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+                {pendingBudgets.length} presupuesto{pendingBudgets.length > 1 ? 's' : ''} por aprobar
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                loadOrdersAndNotifications()
+                if (selectedId) loadOrderDetails(selectedId)
+              }}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900"
+              title="Actualizar datos"
+              aria-label="Actualizar datos"
+            >
+              <Icon name="refresh" size={16} className={loadingOrders || loadingDetail ? 'animate-spin' : ''} />
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowNotifications((prev) => !prev)}
+                className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  showNotifications
+                    ? 'border-[#2c6ecb] bg-[#eff4fe] text-[#2c6ecb]'
+                    : 'border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900'
+                }`}
+                aria-label="Notificaciones"
+              >
+                <Icon name="bell" size={17} />
+                {unreadCount > 0 && (
+                  <span className="absolute right-2 top-2 flex h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                )}
+              </button>
+
+              {showNotifications && (
+                <div className="fixed inset-x-4 top-20 z-50 rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-80">
+                  <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+                    <span className="text-sm font-bold text-zinc-900">Notificaciones</span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="text-xs font-semibold text-[#2c6ecb] hover:underline"
+                      >
+                        Marcar leídas
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
+                    {notifications.length > 0 ? (
+                      notifications.map((notif) => (
+                        <button
+                          key={notif.id}
+                          type="button"
+                          onClick={() => !notif.is_read && handleMarkNotificationRead(notif.id)}
+                          className={`w-full rounded-xl p-3 text-left transition ${
+                            notif.is_read ? 'bg-white hover:bg-zinc-50' : 'bg-[#eff4fe]/70 hover:bg-[#eff4fe]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-bold text-zinc-900">{notif.title}</p>
+                            {!notif.is_read && <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[#2c6ecb]" />}
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-zinc-600">{notif.message}</p>
+                          <p className="mt-1.5 text-[11px] text-zinc-400">{formatDate(notif.created_at)}</p>
+                        </button>
+                      ))
+                    ) : (
+                      <p className="py-6 text-center text-xs text-zinc-400">
+                        No tienes notificaciones nuevas.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl p-4 sm:p-8 space-y-8">
-          {page === 'Inicio' && (
-            <>
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_280px] items-start">
-                <div className="space-y-6">
-                  <div className="relative overflow-hidden rounded-3xl bg-[#131518] p-7 text-white shadow-xl shadow-black/5">
-                    <div className="flex items-start justify-between">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/30 bg-[#1c2438] px-2.5 py-1 text-[11px] font-medium text-blue-300">
-                        <span className="h-1.5 w-1.5 rounded-full border border-blue-400 bg-transparent" />
-                        {statusMap[selectedVehicle.status]?.label}
-                      </span>
-                      <div className="flex h-8 w-8 items-center justify-center rounded-full text-white/50">
-                        <Icon name="brandToyota" size={24} />
-                      </div>
-                    </div>
+        <main className="mx-auto w-full max-w-6xl space-y-7 p-4 sm:p-8">
+      
 
-                    <div className="mt-4 grid grid-cols-1 md:grid-cols-[1.1fr_1fr] items-center gap-4">
-                      <div>
-                        <p className="text-xs font-medium text-neutral-400">Orden #{selectedVehicle.id}</p>
-                        <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">
-                          {selectedVehicle.vehicle}
-                        </h2>
-                        <p className="mt-1 text-xs text-neutral-400">
-                          {selectedVehicle.plate} • {selectedVehicle.year}
-                        </p>
-
-                        <div className="mt-5 flex items-start gap-2 text-neutral-300">
-                          <Icon name="wrench" size={14} className="mt-0.5 shrink-0 text-neutral-400" />
-                          <p className="text-xs leading-relaxed text-neutral-300 max-w-xs">
-                            {selectedVehicle.description}
-                          </p>
-                        </div>
-
-                        <button
-                          onClick={() => setPage('Mis vehículos')}
-                          className="mt-6 flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 transition"
-                        >
-                          Ver detalles del vehículo
-                          <Icon name="arrowRight" size={13} />
-                        </button>
-                      </div>
-
-                      <div className="flex justify-center items-center">
-                        <img
-                          src={selectedVehicle.image}
-                          alt={selectedVehicle.vehicle}
-                          className="max-h-44 w-full object-contain filter drop-shadow-[0_20px_20px_rgba(0,0,0,0.7)]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Tarjeta destacada cuando la secretaria/admin envía una cotización del mecánico al cliente */}
-                  {pendingClientProposals.length > 0 && (
-                    <div className="rounded-3xl border border-amber-200 bg-amber-50/50 p-6 shadow-sm space-y-4">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-bold tracking-tight text-amber-950">
-                          Trabajos adicionales pendientes de tu aprobación
-                        </h3>
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                          Diagnosticado por {selectedVehicle.mechanic}
-                        </span>
-                      </div>
-
-                      <div className="space-y-3">
-                        {pendingClientProposals.map((prop) => (
-                          <div
-                            key={prop.id}
-                            className="rounded-2xl border border-amber-200/80 bg-white p-4 space-y-3"
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="text-xs font-bold text-[#111]">{prop.title}</p>
-                                <p className="mt-1 text-xs text-[#555]">{prop.description}</p>
-                                <p className="mt-1 text-[11px] text-[#888]">
-                                  Motivo: {prop.reason}
-                                </p>
-                              </div>
-                              <span className="shrink-0 text-sm font-bold text-[#111]">
-                                +{formatRD(prop.amount)}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f0f0f2] pt-3">
-                              <span className="text-[11px] text-[#666]">
-                                Nuevo total si apruebas:{' '}
-                                <strong className="text-[#111]">
-                                  {formatRD(financials.totalAuthorized + Number(prop.amount))}
-                                </strong>
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  onClick={() => setConfirmModal({ proposal: prop, decision: 'reject' })}
-                                  className="rounded-xl border border-[#e5e5e5] bg-white px-3 py-1.5 text-xs font-semibold text-[#555] hover:bg-rose-50 hover:text-rose-600 transition"
-                                >
-                                  Rechazar
-                                </button>
-                                <button
-                                  onClick={() => setConfirmModal({ proposal: prop, decision: 'approve' })}
-                                  className="rounded-xl bg-[#111] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800 transition"
-                                >
-                                  Aprobar trabajo
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="rounded-3xl border border-[#ededed] bg-white p-6 shadow-sm">
-                    <h3 className="text-xs font-bold tracking-tight text-[#111]">Estado de la reparación</h3>
-
-                    {statusMap[selectedVehicle.status]?.note && (
-                      <div className="mt-4 rounded-2xl border border-amber-200/80 bg-amber-50/60 px-4 py-3 text-xs text-amber-900">
-                        {statusMap[selectedVehicle.status].note}
-                      </div>
-                    )}
-
-                    <div className="mt-8 px-4 sm:px-6">
-                      <div className="relative flex items-center justify-between">
-                        <div className="absolute left-6 right-6 top-3.5 h-[2px] bg-[#ededed] -z-0" />
-                        <div
-                          className="absolute left-6 top-3.5 h-[2px] bg-[#2c6ecb] -z-0 transition-all duration-300"
-                          style={{
-                            width: currentStep === 0 ? '0%' : currentStep === 1 ? '50%' : 'calc(100% - 3rem)'
-                          }}
-                        />
-
-                        {stages.map((stage, idx) => {
-                          const isCompleted = currentStep > idx || selectedVehicle.status === 'completed'
-                          const isCurrent = currentStep === idx && selectedVehicle.status !== 'completed'
-
-                          return (
-                            <div key={stage.name} className="relative z-10 flex flex-col items-center">
-                              <div
-                                className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium transition ${
-                                  isCompleted
-                                    ? 'bg-[#111] text-white'
-                                    : isCurrent
-                                    ? 'bg-[#2c6ecb] text-white ring-4 ring-[#e7efff]'
-                                    : 'border border-[#ddd] bg-white text-[#aaa]'
-                                }`}
-                              >
-                                {isCompleted ? (
-                                  <Icon name="check" size={13} />
-                                ) : isCurrent ? (
-                                  <Icon name="cross" size={11} className="rotate-45" />
-                                ) : (
-                                  <Icon name="cross" size={11} />
-                                )}
-                              </div>
-                              <p className="mt-2.5 text-xs font-bold text-[#111]">{stage.name}</p>
-                              <p className="mt-0.5 text-[11px] text-[#888]">{stage.sub}</p>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="mt-8 rounded-2xl bg-[#fafafc] p-4 border border-[#f0f0f2]">
-                      <div className="flex items-center gap-2 text-xs font-bold text-[#111]">
-                        <Icon name="clock" size={14} className="text-[#666]" />
-                        Diagnóstico y última actualización
-                      </div>
-                      <div className="mt-3 flex items-start gap-3 rounded-xl bg-white p-3.5 border border-[#ededed]">
-                        <Icon name="wrench" size={15} className="mt-0.5 shrink-0 text-[#888]" />
-                        <div>
-                          <p className="text-xs font-semibold text-[#222]">
-                            Diagnóstico: {selectedVehicle.diagnosis}
-                          </p>
-                          {latestHistory && (
-                            <p className="mt-1 text-xs text-[#555] leading-relaxed">
-                              {latestHistory.text} ({latestHistory.time})
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  {/* Resumen Financiero del Cliente */}
-                  <div className="rounded-3xl border border-[#ededed] bg-white p-5 shadow-sm">
-                    <p className="text-xs font-bold text-[#111]">Resumen de presupuesto</p>
-                    <div className="mt-4 space-y-2.5 text-xs">
-                      <div className="flex items-center justify-between text-[#666]">
-                        <span>Presupuesto inicial</span>
-                        <span className="font-semibold text-[#111]">
-                          {financials.initial > 0 ? formatRD(financials.initial) : 'En evaluación'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[#666]">
-                        <span>Adicionales aprobados</span>
-                        <span className="font-semibold text-[#111]">
-                          {formatRD(financials.approvedExtras)}
-                        </span>
-                      </div>
-                      <div className="border-t border-[#f0f0f2] pt-2.5 flex items-center justify-between text-xs font-bold text-[#111]">
-                        <span>Total autorizado</span>
-                        <span>{formatRD(financials.totalAuthorized)}</span>
-                      </div>
-                      <div className="flex items-center justify-between text-emerald-700">
-                        <span>Pagado</span>
-                        <span className="font-semibold">{formatRD(financials.paid)}</span>
-                      </div>
-                      <div className="rounded-xl bg-[#f5f5f7] px-3 py-2.5 flex items-center justify-between font-bold text-[#111]">
-                        <span>Balance pendiente</span>
-                        <span className="text-[#2c6ecb]">{formatRD(financials.balance)}</span>
-                      </div>
-                    </div>
-
-                    {visibleProposals.length > 0 && (
-                      <div className="mt-4 border-t border-[#f0f0f2] pt-3 space-y-2">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#888]">
-                          Detalle de adicionales
-                        </p>
-                        {visibleProposals.map((item) => (
-                          <div key={item.id} className="flex items-center justify-between text-[11px]">
-                            <span className="truncate pr-2 text-[#555]">{item.title}</span>
-                            <span
-                              className={`shrink-0 font-semibold ${
-                                item.status === 'approved_client'
-                                  ? 'text-emerald-700'
-                                  : item.status === 'rejected'
-                                  ? 'text-rose-500 line-through'
-                                  : 'text-amber-600'
-                              }`}
-                            >
-                              {formatRD(item.amount)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="rounded-3xl border border-[#ededed] bg-white p-5 shadow-sm">
-                    <p className="text-xs font-bold text-[#111]">Tu próximo paso</p>
-                    <div className="mt-3 flex items-start gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f5f5f7] text-[#666]">
-                        <Icon name="calendar" size={16} />
-                      </div>
-                      <p className="text-xs text-[#666] leading-relaxed">
-                        {pendingClientProposals.length > 0
-                          ? 'Revisa y autoriza el presupuesto pendiente para continuar con tu vehículo.'
-                          : selectedVehicle.status === 'completed'
-                          ? 'Tu vehículo ya está listo para ser retirado en el taller.'
-                          : 'Te notificaremos cuando esté listo para recoger.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rounded-3xl border border-[#ededed] bg-white p-5 shadow-sm">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f5f5f7] text-[#111]">
-                      <Icon name="headset" size={15} />
-                    </div>
-                    <p className="mt-3 text-xs font-bold text-[#111]">¿Necesitas ayuda?</p>
-                    <p className="mt-0.5 text-xs text-[#888]">
-                      Mecánico a cargo: {selectedVehicle.mechanic}
-                    </p>
-                    <a
-                      href={`https://wa.me/${selectedVehicle.contact}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-4 block w-full rounded-xl bg-[#111] py-2 text-center text-xs font-semibold text-white hover:bg-neutral-800 transition"
-                    >
-                      Contactar al taller
-                    </a>
-                  </div>
-
-                  <div className="rounded-3xl border border-[#ededed] bg-white p-5 shadow-sm">
-                    <p className="text-xs font-bold text-[#111]">Resumen</p>
-                    <div className="mt-4 space-y-3.5">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f5f7] text-[#666]">
-                          <Icon name="car" size={13} />
-                        </div>
-                        <div>
-                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#888]">Vehículo</p>
-                          <p className="text-xs font-bold text-[#111]">{selectedVehicle.vehicle}</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f5f7] text-[#666]">
-                          <Icon name="tag" size={13} />
-                        </div>
-                        <div>
-                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#888]">Placa</p>
-                          <p className="text-xs font-bold text-[#111]">{selectedVehicle.plate}</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f5f7] text-[#666]">
-                          <Icon name="calendar" size={13} />
-                        </div>
-                        <div>
-                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#888]">Orden</p>
-                          <p className="text-xs font-bold text-[#111]">{selectedVehicle.id}</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f5f7] text-[#666]">
-                          <Icon name="clock" size={13} />
-                        </div>
-                        <div>
-                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#888]">Ingreso</p>
-                          <p className="text-xs font-bold text-[#111]">{selectedVehicle.createdAt}</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+          {loadingOrders && (
+            <div className="space-y-6">
+              <div className="h-64 animate-pulse rounded-3xl bg-zinc-200/80" />
+              <div className="grid gap-6 lg:grid-cols-[1.65fr_1fr]">
+                <div className="h-72 animate-pulse rounded-3xl bg-zinc-200/80" />
+                <div className="h-72 animate-pulse rounded-3xl bg-zinc-200/80" />
               </div>
+            </div>
+          )}
 
-              <div className="space-y-4 pt-2">
-                <div className="flex items-end justify-between">
-                  <div>
-                    <h3 className="text-sm font-bold text-[#111]">Tus vehículos</h3>
-                    <p className="text-xs text-[#888]">Consulta el estado de todos tus vehículos registrados.</p>
-                  </div>
+          {!loadingOrders && page === 'Mi código' && (
+            <section className="mx-auto max-w-2xl space-y-6">
+              <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12141a] via-[#191d27] to-[#0f1116] p-8 text-white shadow-2xl shadow-black/15 sm:p-10">
+                <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-[#2c6ecb]/25 blur-3xl" />
+
+                <div className="relative flex items-center justify-between">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-blue-200">
+                    <Icon name="shield" size={14} />
+                    Solo identificación
+                  </span>
+                  <span className="text-xs font-medium text-neutral-400">{userName}</span>
+                </div>
+
+                <p className="relative mt-8 text-xs font-semibold uppercase tracking-[0.2em] text-neutral-400">
+                  Tu código personal de cliente
+                </p>
+
+                <div className="relative mt-3 flex flex-wrap items-center justify-between gap-4">
+                  <p className="font-mono text-4xl font-bold tracking-[0.14em] text-white sm:text-5xl">
+                    {customerCode}
+                  </p>
                   <button
-                    onClick={() => setPage('Mis vehículos')}
-                    className="flex items-center gap-1 text-xs font-bold text-[#666] hover:text-[#111] transition"
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-white px-5 py-3 text-sm font-semibold text-[#111] transition hover:bg-neutral-200"
                   >
-                    Ver todos
-                    <Icon name="arrowRight" size={12} />
+                    <Icon name={copied ? 'check' : 'copy'} size={16} />
+                    {copied ? '¡Copiado!' : 'Copiar código'}
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {orders.map((vehicle) => {
-                    const isCardSelected = vehicle.id === selectedVehicle.id
+                <p className="relative mt-6 text-sm leading-relaxed text-neutral-300">
+                  Entrega este código en recepción al dejar tu vehículo. El taller confirmará tu nombre en pantalla y conectará la orden con tu cuenta sin que debas compartir tu contraseña.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                {[
+                  {
+                    step: '01',
+                    title: 'Muestra tu código',
+                    text: 'Al ingresar tu carro al taller, dale tu código MEC al encargado de recepción.'
+                  },
+                  {
+                    step: '02',
+                    title: 'Confirmación segura',
+                    text: 'El taller verifica tu nombre y enlaza el vehículo y la orden a este portal.'
+                  },
+                  {
+                    step: '03',
+                    title: 'Control en vivo',
+                    text: 'Sigue cada cambio de estado, aprueba presupuestos y revisa tus pagos al instante.'
+                  }
+                ].map((item) => (
+                  <div key={item.step} className="rounded-3xl border border-zinc-200/80 bg-white p-6">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#eff4fe] text-xs font-bold text-[#2c6ecb]">
+                      {item.step}
+                    </span>
+                    <h3 className="mt-4 text-sm font-bold text-zinc-900">{item.title}</h3>
+                    <p className="mt-1.5 text-xs leading-6 text-zinc-500">{item.text}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {!loadingOrders && page !== 'Mi código' && !selectedOrder && (
+            <section className="mx-auto max-w-3xl space-y-6 py-4">
+              <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12141a] via-[#191d27] to-[#0f1116] p-8 text-white shadow-2xl shadow-black/15 sm:p-10">
+                <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#2c6ecb]/30 blur-3xl" />
+
+
+                <h2 className="relative mt-5 text-2xl font-bold tracking-tight sm:text-4xl">
+                  Bienvenido, {firstName}. Aún no tienes vehículos vinculados.
+                </h2>
+                <p className="relative mt-3 max-w-xl text-sm leading-7 text-neutral-300">
+                  La próxima vez que lleves tu vehículo a un taller que use mechanic, muestra este código en recepción para empezar a seguir tus reparaciones en tiempo real.
+                </p>
+
+                <div className="relative mt-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/15 bg-white/5 p-5 backdrop-blur-md">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-neutral-400">
+                      Tu código único de cliente
+                    </p>
+                    <p className="mt-1 font-mono text-3xl font-bold tracking-[0.14em] text-white">
+                      {customerCode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#111] transition hover:bg-neutral-200"
+                  >
+                    <Icon name={copied ? 'check' : 'copy'} size={16} />
+                    {copied ? 'Copiado' : 'Copiar código'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                {[
+                  {
+                    step: '01',
+                    title: 'Lleva tu vehículo',
+                    desc: 'Comparte tu código único en recepción al entregar las llaves.'
+                  },
+                  {
+                    step: '02',
+                    title: 'Sigue el diagnóstico',
+                    desc: 'Verás aquí mismo el estado actual, el mecánico asignado y su reporte.'
+                  },
+                  {
+                    step: '03',
+                    title: 'Autoriza con claridad',
+                    desc: 'Aprueba o rechaza piezas adicionales y consulta tu balance en RD$.'
+                  }
+                ].map((card) => (
+                  <div key={card.step} className="rounded-3xl border border-zinc-200/80 bg-white p-6">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-xs font-bold text-white">
+                      {card.step}
+                    </span>
+                    <h3 className="mt-4 text-sm font-bold text-zinc-900">{card.title}</h3>
+                    <p className="mt-1.5 text-xs leading-6 text-zinc-500">{card.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {!loadingOrders && page === 'Inicio' && selectedOrder && (
+            <>
+              {orders.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {orders.map((order) => {
+                    const active = order.id === selectedOrder.id
                     return (
-                      <div
-                        key={vehicle.id}
-                        onClick={() => setSelectedId(vehicle.id)}
-                        className={`group cursor-pointer rounded-2xl border bg-white p-4 transition hover:shadow-md ${
-                          isCardSelected ? 'border-[#111] shadow-sm' : 'border-[#ededed] hover:border-[#ccc]'
+                      <button
+                        key={order.id}
+                        type="button"
+                        onClick={() => setSelectedId(order.id)}
+                        className={`flex shrink-0 items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-xs font-semibold transition ${
+                          active
+                            ? 'border-[#131518] bg-[#131518] text-white shadow-md shadow-black/10'
+                            : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900'
                         }`}
                       >
-                        <div className="flex h-32 items-center justify-center rounded-xl bg-[#f8f8fa] p-2">
-                          <img
-                            src={vehicle.image}
-                            alt={vehicle.vehicle}
-                            className="max-h-24 w-full object-contain transition group-hover:scale-105"
-                          />
-                        </div>
+                        <span className={`h-2 w-2 rounded-full ${(STATUS_META[order.status] || STATUS_META.pending).dot}`} />
+                        <span>
+                          {order.brand} {order.model}
+                        </span>
+                        <span className={active ? 'text-neutral-400' : 'text-zinc-400'}>
+                          {order.plate}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
 
-                        <div className="mt-3">
-                          <h4 className="text-xs font-bold text-[#111]">{vehicle.vehicle}</h4>
-                          <p className="text-[11px] text-[#888]">
-                            {vehicle.plate} • {vehicle.year}
+              <section className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12141a] via-[#171b24] to-[#0d0f14] p-6 text-white shadow-2xl shadow-black/15 sm:p-9">
+                <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#2c6ecb]/25 blur-3xl" />
+
+                <div className="relative flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${statusMeta.pill}`}>
+                      <span className={`h-2 w-2 rounded-full ${statusMeta.dot} ${statusMeta.pulse ? 'animate-pulse' : ''}`} />
+                      {statusMeta.label}
+                    </span>
+                    <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-neutral-300">
+                      Orden #{selectedOrder.id}
+                    </span>
+                  </div>
+
+                  <span className="text-xs font-medium text-neutral-400">
+                    {selectedOrder.workshop_name}
+                  </span>
+                </div>
+
+                <div className="relative mt-6 grid items-center gap-8 lg:grid-cols-[1.15fr_0.85fr]">
+                  <div>
+                    <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+                      {selectedOrder.brand} {selectedOrder.model}{' '}
+                      {selectedOrder.year && (
+                        <span className="font-normal text-neutral-400">{selectedOrder.year}</span>
+                      )}
+                    </h2>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-neutral-300">
+                      <span className="rounded-lg bg-white/10 px-2.5 py-1 font-mono font-semibold text-white">
+                        {selectedOrder.plate}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <Icon name="wrench" size={14} className="text-blue-400" />
+                        Mecánico: <strong className="text-white">{selectedOrder.mechanic_name || 'Por asignar'}</strong>
+                      </span>
+                      <span className="text-neutral-400">
+                        Ingreso: {formatDate(selectedOrder.created_at)}
+                      </span>
+                    </div>
+
+                    <p className="mt-5 max-w-xl text-sm leading-relaxed text-neutral-300">
+                      {selectedOrder.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-center">
+                    <VehicleArtwork
+                      brand={selectedOrder.brand}
+                      model={selectedOrder.model}
+                      alt={`${selectedOrder.brand} ${selectedOrder.model}`}
+                      className="max-h-48"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {pendingBudgets.length > 0 && (
+                <section className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-6 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                        <Icon name="receipt" size={19} />
+                      </span>
+                      <div>
+                        <h3 className="text-base font-bold text-amber-950">
+                          Presupuesto pendiente de tu aprobación
+                        </h3>
+                        <p className="text-xs text-amber-800/80">
+                          Revisa los repuestos y servicios cotizados antes de confirmar.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 space-y-4">
+                    {pendingBudgets.map((rev) => (
+                      <div
+                        key={rev.id}
+                        className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-sm"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 pb-4">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-bold text-zinc-900">
+                                Presupuesto v{rev.version}
+                              </span>
+                              <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                                Por responder
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-zinc-500">
+                              Cotizado por {rev.created_by_name} • {formatDate(rev.created_at)}
+                            </p>
+                          </div>
+                          <p className="text-xl font-bold tracking-tight text-zinc-900">
+                            {formatRD(rev.total_amount)}
                           </p>
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between">
-                          <StatusBadge status={vehicle.status} />
-                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f4f4f5] text-[#666] group-hover:bg-[#111] group-hover:text-white transition">
-                            <Icon name="arrowRight" size={11} />
+                        {rev.items?.length > 0 && (
+                          <div className="mt-4 divide-y divide-zinc-100">
+                            {rev.items.map((item) => (
+                              <div key={item.id} className="flex items-center justify-between gap-4 py-2.5 text-sm">
+                                <div className="min-w-0">
+                                  <p className="font-medium text-zinc-800">{item.description}</p>
+                                  <p className="text-xs text-zinc-400">
+                                    {ITEM_TYPE_LABELS[item.item_type] || item.item_type} · Cant. {item.quantity} × {formatRD(item.unit_price)}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 font-semibold text-zinc-900">
+                                  {formatRD(item.total_price)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-4">
+                          <span className="text-xs text-zinc-500">
+                            Nuevo total autorizado si apruebas:{' '}
+                            <strong className="text-zinc-900">
+                              {formatRD(financials.authorized + Number(rev.total_amount))}
+                            </strong>
                           </span>
+
+                          <div className="flex w-full gap-2.5 sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecisionComment('')
+                                setConfirmModal({ budget: rev, decision: 'rejected' })
+                              }}
+                              className="h-11 flex-1 rounded-xl border border-zinc-200 bg-white px-5 text-xs font-semibold text-zinc-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 sm:flex-none"
+                            >
+                              Rechazar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecisionComment('')
+                                setConfirmModal({ budget: rev, decision: 'approved' })
+                              }}
+                              className="h-11 flex-1 rounded-xl bg-[#131518] px-6 text-xs font-semibold text-white transition hover:bg-neutral-800 sm:flex-none"
+                            >
+                              Aprobar presupuesto
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    )
-                  })}
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <div className="grid items-start gap-6 lg:grid-cols-[1.65fr_1fr]">
+                <div className="space-y-6">
+                  <section className="rounded-3xl border border-zinc-200/80 bg-white p-6 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-base font-bold text-zinc-900">Progreso de tu reparación</h3>
+                      <StatusBadge status={selectedOrder.status} />
+                    </div>
+
+                    {statusMeta.note && (
+                      <p className="mt-3 rounded-2xl bg-zinc-50 px-4 py-3 text-xs leading-relaxed text-zinc-600">
+                        {statusMeta.note}
+                      </p>
+                    )}
+
+                    <div className="mt-7 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                      {timelineSteps.map((step, idx) => {
+                        const isDone = currentStep > idx || selectedOrder.status === 'completed'
+                        const isCurrent = currentStep === idx && selectedOrder.status !== 'completed'
+
+                        return (
+                          <div
+                            key={step.title}
+                            className={`rounded-2xl border p-4 transition ${
+                              isCurrent
+                                ? 'border-[#2c6ecb]/40 bg-[#eff4fe]/60'
+                                : isDone
+                                ? 'border-zinc-200 bg-white'
+                                : 'border-zinc-100 bg-zinc-50/70 opacity-70'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                                  isDone
+                                    ? 'bg-[#131518] text-white'
+                                    : isCurrent
+                                    ? 'bg-[#2c6ecb] text-white ring-4 ring-[#d6e3fb]'
+                                    : 'border border-zinc-300 bg-white text-zinc-400'
+                                }`}
+                              >
+                                {isDone ? <Icon name="check" size={13} /> : idx + 1}
+                              </span>
+                            </div>
+                            <p className="mt-3 text-xs font-bold text-zinc-900">{step.title}</p>
+                            <p className="mt-0.5 truncate text-[11px] text-zinc-500">{step.sub}</p>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    <div className="mt-6 rounded-2xl border border-zinc-100 bg-zinc-50/80 p-4">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                        <Icon name="wrench" size={14} />
+                        Último reporte técnico
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-zinc-800">
+                        {selectedOrder.diagnosis || 'El mecánico todavía no ha publicado notas técnicas adicionales.'}
+                      </p>
+                    </div>
+                  </section>
+
+                  <section className="overflow-hidden rounded-3xl border border-zinc-200/80 bg-white shadow-sm">
+                    <div className="flex items-center justify-between border-b border-zinc-100 px-6 pt-5">
+                      <div className="flex gap-6">
+                        {[
+                          { id: 'presupuestos', label: `Presupuestos (${budgets.length})` },
+                          { id: 'pagos', label: `Pagos (${paymentsData.payments?.length || 0})` }
+                        ].map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setDetailTab(tab.id)}
+                            className={`border-b-2 pb-4 text-sm font-semibold transition ${
+                              detailTab === tab.id
+                                ? 'border-[#131518] text-zinc-900'
+                                : 'border-transparent text-zinc-400 hover:text-zinc-700'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="p-6">
+                      {loadingDetail ? (
+                        <div className="space-y-3">
+                          <div className="h-16 animate-pulse rounded-2xl bg-zinc-100" />
+                          <div className="h-16 animate-pulse rounded-2xl bg-zinc-100" />
+                        </div>
+                      ) : detailTab === 'presupuestos' ? (
+                        budgets.length > 0 ? (
+                          <div className="space-y-4">
+                            {budgets.map((rev) => {
+                              const bMeta = BUDGET_STATUS_META[rev.status] || BUDGET_STATUS_META.pending_client
+                              return (
+                                <div key={rev.id} className="rounded-2xl border border-zinc-200/80 p-4">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2.5">
+                                      <span className="text-sm font-bold text-zinc-900">
+                                        Revisión v{rev.version}
+                                      </span>
+                                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${bMeta.badge}`}>
+                                        {bMeta.label}
+                                      </span>
+                                    </div>
+                                    <span className="text-base font-bold text-zinc-900">
+                                      {formatRD(rev.total_amount)}
+                                    </span>
+                                  </div>
+
+                                  {rev.items?.length > 0 && (
+                                    <div className="mt-3 space-y-2 border-t border-zinc-100 pt-3">
+                                      {rev.items.map((item) => (
+                                        <div key={item.id} className="flex items-center justify-between gap-3 text-xs">
+                                          <span className="text-zinc-600">
+                                            {item.description}{' '}
+                                            <span className="text-zinc-400">
+                                              (×{item.quantity})
+                                            </span>
+                                          </span>
+                                          <span className="shrink-0 font-semibold text-zinc-800">
+                                            {formatRD(item.total_price)}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ) : (
+                          <p className="py-8 text-center text-sm text-zinc-400">
+                            Todavía no hay presupuestos enviados para esta orden.
+                          </p>
+                        )
+                      ) : paymentsData.payments?.length > 0 ? (
+                        <div className="space-y-3">
+                          {paymentsData.payments.map((pay) => (
+                            <div
+                              key={pay.id}
+                              className="flex items-center justify-between rounded-2xl border border-zinc-100 bg-zinc-50/70 p-4"
+                            >
+                              <div>
+                                <p className="text-sm font-bold text-zinc-900">
+                                  {PAYMENT_METHOD_LABELS[pay.payment_method] || pay.payment_method}
+                                </p>
+                                <p className="mt-0.5 text-xs text-zinc-400">
+                                  Registrado por {pay.recorded_by_name} · {formatDate(pay.created_at)}
+                                </p>
+                              </div>
+                              <span className="text-sm font-bold text-emerald-700">
+                                +{formatRD(pay.amount)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="py-8 text-center text-sm text-zinc-400">
+                          Aún no se han registrado pagos en esta orden.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                </div>
+
+                <div className="space-y-6 lg:sticky lg:top-24">
+                  <section className="rounded-3xl border border-zinc-200/80 bg-white p-6 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-zinc-900">Resumen financiero</h3>
+                      <span className="text-xs font-semibold text-[#2c6ecb]">
+                        {financials.percentPaid}% saldado
+                      </span>
+                    </div>
+
+                    <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-zinc-100">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#2c6ecb] to-emerald-500 transition-all duration-500"
+                        style={{ width: `${financials.percentPaid}%` }}
+                      />
+                    </div>
+
+                    <div className="mt-5 space-y-3 text-sm">
+                      <div className="flex items-center justify-between text-zinc-500">
+                        <span>Total autorizado</span>
+                        <span className="font-semibold text-zinc-900">{formatRD(financials.authorized)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-emerald-700">
+                        <span>Total pagado</span>
+                        <span className="font-semibold">{formatRD(financials.paid)}</span>
+                      </div>
+                      <div className="mt-2 rounded-2xl bg-[#f4f6fb] p-4">
+                        <p className="text-xs font-medium text-zinc-500">Balance pendiente</p>
+                        <p className="mt-1 text-2xl font-bold tracking-tight text-[#2c6ecb]">
+                          {formatRD(financials.balance)}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="rounded-3xl border border-zinc-200/80 bg-white p-6 shadow-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-800">
+                        <Icon name="phone" size={18} />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-zinc-900">{selectedOrder.workshop_name}</p>
+                        <p className="text-xs text-zinc-500">
+                          A cargo: {selectedOrder.mechanic_name || 'Recepción del taller'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {whatsappNumber ? (
+                      <a
+                        href={`https://wa.me/${whatsappNumber}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#131518] text-xs font-semibold text-white transition hover:bg-neutral-800"
+                      >
+                        Escribir al taller por WhatsApp
+                        <Icon name="arrowRight" size={14} />
+                      </a>
+                    ) : (
+                      <p className="mt-4 rounded-xl bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-500">
+                        Este taller aún no tiene un número de WhatsApp configurado.
+                      </p>
+                    )}
+                  </section>
                 </div>
               </div>
             </>
           )}
 
-          {page === 'Mis vehículos' && (
-            <div className="space-y-6">
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-[#111]">Mis vehículos</h1>
-                <p className="mt-1 text-xs text-[#888]">
-                  Gestión integral de los vehículos registrados a tu nombre.
-                </p>
+          {!loadingOrders && page === 'Mis vehículos' && selectedOrder && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-2xl font-bold tracking-tight text-zinc-900">Mis vehículos</h2>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    {activeOrders.length} en servicio activo · {orders.length} en total
+                  </p>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                {orders.map((vehicle) => {
-                  const fin = computeOrderFinancials(vehicle)
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {orders.map((order) => {
+                  const isSelected = order.id === selectedOrder.id
+                  const balance = Math.max(
+                    0,
+                    Number(order.total_authorized || 0) - Number(order.total_paid || 0)
+                  )
+
                   return (
-                    <div
-                      key={vehicle.id}
-                      className="overflow-hidden rounded-3xl border border-[#ededed] bg-white p-5 shadow-sm"
+                    <article
+                      key={order.id}
+                      className={`flex flex-col justify-between overflow-hidden rounded-3xl border bg-white p-5 transition hover:-translate-y-0.5 hover:shadow-lg ${
+                        isSelected ? 'border-[#131518] ring-1 ring-[#131518]' : 'border-zinc-200/80'
+                      }`}
                     >
-                      <div className="flex h-36 items-center justify-center rounded-2xl bg-[#f8f8fa] p-4">
-                        <img src={vehicle.image} alt={vehicle.vehicle} className="h-full w-full object-contain" />
-                      </div>
-                      <div className="mt-4">
-                        <StatusBadge status={vehicle.status} />
-                        <h3 className="mt-2.5 text-sm font-bold text-[#111]">{vehicle.vehicle}</h3>
-                        <p className="text-xs text-[#888]">
-                          {vehicle.plate} • {vehicle.year}
-                        </p>
-                        <div className="my-3.5 border-t border-[#f0f0f2]" />
-                        <div className="flex items-center justify-between">
-                          <p className="text-[11px] font-bold text-[#888]">Orden #{vehicle.id}</p>
-                          <p className="text-xs font-bold text-[#111]">{formatRD(fin.totalAuthorized)}</p>
+                      <div>
+                        <div className="flex h-36 items-center justify-center rounded-2xl bg-[#131518] p-4">
+                          <VehicleArtwork
+                            brand={order.brand}
+                            model={order.model}
+                            alt={`${order.brand} ${order.model}`}
+                            className="max-h-28"
+                          />
                         </div>
-                        <p className="mt-1 text-xs text-[#555] line-clamp-2">{vehicle.description}</p>
+
+                        <div className="mt-4 flex items-center justify-between gap-2">
+                          <StatusBadge status={order.status} />
+                          <span className="text-xs font-semibold text-zinc-400">#{order.id}</span>
+                        </div>
+
+                        <h3 className="mt-3 text-base font-bold text-zinc-900">
+                          {order.brand} {order.model} {order.year || ''}
+                        </h3>
+                        <p className="mt-0.5 text-xs text-zinc-500">
+                          {order.plate} · {order.workshop_name}
+                        </p>
+                        <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-zinc-600">
+                          {order.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-5 border-t border-zinc-100 pt-4">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-zinc-500">Balance pendiente</span>
+                          <span className="font-bold text-zinc-900">{formatRD(balance)}</span>
+                        </div>
                         <button
+                          type="button"
                           onClick={() => {
-                            setSelectedId(vehicle.id)
+                            setSelectedId(order.id)
                             setPage('Inicio')
                           }}
-                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#111] py-2 text-xs font-semibold text-white hover:bg-neutral-800 transition"
+                          className="mt-3.5 flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#131518] text-xs font-semibold text-white transition hover:bg-neutral-800"
                         >
                           Ver seguimiento
-                          <Icon name="arrowRight" size={12} />
+                          <Icon name="arrowRight" size={13} />
                         </button>
                       </div>
-                    </div>
+                    </article>
                   )
                 })}
               </div>
-            </div>
+            </section>
           )}
 
-          {page === 'Historial' && (
-            <div className="space-y-6">
+          {!loadingOrders && page === 'Historial' && selectedOrder && (
+            <section className="space-y-6">
               <div>
-                <h1 className="text-2xl font-bold tracking-tight text-[#111]">Historial de reparaciones</h1>
-                <p className="mt-1 text-xs text-[#888]">
-                  Consulta de órdenes de servicio finalizadas o canceladas.
+                <h2 className="text-2xl font-bold tracking-tight text-zinc-900">
+                  Historial de reparaciones
+                </h2>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Órdenes completadas o canceladas vinculadas a tu cuenta.
                 </p>
               </div>
 
-              <div className="space-y-3">
-                {historyVehicles.length > 0 ? (
-                  historyVehicles.map((vehicle) => {
-                    const fin = computeOrderFinancials(vehicle)
-                    return (
-                      <div
-                        key={vehicle.id}
-                        className="flex flex-col gap-4 rounded-2xl border border-[#ededed] bg-white p-4 shadow-sm sm:flex-row sm:items-center"
-                      >
-                        <div className="flex h-20 w-28 shrink-0 items-center justify-center rounded-xl bg-[#f8f8fa] p-2">
-                          <img src={vehicle.image} alt={vehicle.vehicle} className="max-h-full max-w-full object-contain" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-xs font-bold text-[#111]">{vehicle.vehicle}</h3>
-                            <span className="text-xs text-[#888]">• Orden #{vehicle.id}</span>
-                          </div>
-                          <p className="mt-0.5 text-xs text-[#666]">{vehicle.description}</p>
-                          <p className="mt-2 text-[11px] text-[#888]">
-                            Total autorizado: <strong className="text-[#111]">{formatRD(fin.totalAuthorized)}</strong> • Ingreso: {vehicle.createdAt}
-                          </p>
-                        </div>
-                        <StatusBadge status={vehicle.status} />
+              {historyOrders.length > 0 ? (
+                <div className="space-y-3">
+                  {historyOrders.map((order) => (
+                    <article
+                      key={order.id}
+                      onClick={() => {
+                        setSelectedId(order.id)
+                        setPage('Inicio')
+                      }}
+                      className="flex cursor-pointer flex-col gap-4 rounded-3xl border border-zinc-200/80 bg-white p-5 transition hover:border-zinc-300 hover:shadow-md sm:flex-row sm:items-center"
+                    >
+                      <div className="flex h-24 w-full shrink-0 items-center justify-center rounded-2xl bg-[#131518] p-3 sm:w-36">
+                        <VehicleArtwork
+                          brand={order.brand}
+                          model={order.model}
+                          alt={`${order.brand} ${order.model}`}
+                          className="max-h-20"
+                        />
                       </div>
-                    )
-                  })
-                ) : (
-                  <div className="rounded-2xl border border-[#ededed] bg-white p-12 text-center text-xs text-[#888]">
-                    No hay registros históricos disponibles.
-                  </div>
-                )}
-              </div>
-            </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-bold text-zinc-900">
+                            {order.brand} {order.model} {order.year || ''}
+                          </h3>
+                          <span className="text-xs text-zinc-400">
+                            · {order.plate} · Orden #{order.id}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-zinc-600">{order.description}</p>
+                        <p className="mt-2 text-xs text-zinc-400">
+                          {order.workshop_name} · Total autorizado:{' '}
+                          <strong className="text-zinc-900">{formatRD(order.total_authorized)}</strong> ·{' '}
+                          {formatDate(order.created_at)}
+                        </p>
+                      </div>
+
+                      <StatusBadge status={order.status} />
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-3xl border border-zinc-200/80 bg-white p-12 text-center">
+                  <p className="text-sm font-semibold text-zinc-700">
+                    Aún no tienes órdenes finalizadas
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Cuando el taller complete una reparación, quedará guardada aquí permanentemente.
+                  </p>
+                </div>
+              )}
+            </section>
           )}
         </main>
       </div>
 
-      {/* Modal de confirmación explícita para evitar clics accidentales */}
-      {confirmModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl border border-[#ededed] bg-white p-6 shadow-2xl space-y-4">
-            <h3 className="text-sm font-bold text-[#111]">
-              {confirmModal.decision === 'approve'
-                ? 'Confirmar aprobación de reparación adicional'
-                : 'Confirmar rechazo de propuesta'}
-            </h3>
-            <p className="text-xs text-[#666] leading-relaxed">
-              {confirmModal.decision === 'approve'
-                ? 'Al confirmar, autorizas al mecánico a realizar este trabajo y el monto se sumará a tu presupuesto autorizado.'
-                : 'Si rechazas esta propuesta, no se realizará este trabajo adicional y tu presupuesto autorizado no aumentará.'}
-            </p>
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-zinc-200 bg-white/95 px-2 backdrop-blur-lg md:hidden">
+        {navItems.map((item) => {
+          const active = page === item.label
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => setPage(item.label)}
+              className={`flex flex-1 flex-col items-center justify-center gap-1 py-1 text-[11px] font-semibold transition ${
+                active ? 'text-[#2c6ecb]' : 'text-zinc-400'
+              }`}
+            >
+              <Icon name={item.icon} size={19} />
+              <span>{item.short}</span>
+            </button>
+          )
+        })}
+      </nav>
 
-            <div className="rounded-2xl bg-[#f7f7f8] p-4 space-y-2 text-xs">
-              <div className="flex justify-between text-[#666]">
-                <span>Presupuesto actual autorizado</span>
-                <span className="font-semibold text-[#111]">{formatRD(financials.totalAuthorized)}</span>
+      {confirmModal && (
+        <div className="fixed inset-0 z-[110] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md space-y-5 rounded-t-3xl border border-zinc-200 bg-white p-6 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">
+                  {confirmModal.decision === 'approved'
+                    ? 'Confirmar aprobación de presupuesto'
+                    : 'Confirmar rechazo de presupuesto'}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                  {confirmModal.decision === 'approved'
+                    ? 'Al confirmar, autorizas al taller a realizar este trabajo y el monto se sumará a tu total autorizado.'
+                    : 'Si rechazas este presupuesto, el taller no realizará estos trabajos adicionales.'}
+                </p>
               </div>
-              <div className="flex justify-between text-[#666]">
-                <span>{confirmModal.proposal.title}</span>
-                <span className="font-semibold text-[#111]">
-                  {confirmModal.decision === 'approve'
-                    ? `+${formatRD(confirmModal.proposal.amount)}`
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="rounded-xl bg-zinc-100 p-2 text-zinc-500 hover:bg-zinc-200"
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-2xl bg-zinc-50 p-4 text-xs">
+              <div className="flex justify-between text-zinc-500">
+                <span>Autorizado actual</span>
+                <span className="font-semibold text-zinc-900">{formatRD(financials.authorized)}</span>
+              </div>
+              <div className="flex justify-between text-zinc-500">
+                <span>Presupuesto v{confirmModal.budget.version}</span>
+                <span className="font-semibold text-zinc-900">
+                  {confirmModal.decision === 'approved'
+                    ? `+${formatRD(confirmModal.budget.total_amount)}`
                     : 'RD$ 0'}
                 </span>
               </div>
-              <div className="border-t border-[#e5e5e7] pt-2 flex justify-between font-bold text-[#111]">
+              <div className="flex justify-between border-t border-zinc-200 pt-2.5 text-sm font-bold text-zinc-900">
                 <span>Nuevo total autorizado</span>
                 <span>
                   {formatRD(
-                    confirmModal.decision === 'approve'
-                      ? financials.totalAuthorized + Number(confirmModal.proposal.amount)
-                      : financials.totalAuthorized
+                    confirmModal.decision === 'approved'
+                      ? financials.authorized + Number(confirmModal.budget.total_amount)
+                      : financials.authorized
                   )}
                 </span>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                Comentario para el taller (opcional)
+              </label>
+              <textarea
+                rows={2}
+                value={decisionComment}
+                onChange={(e) => setDecisionComment(e.target.value)}
+                placeholder="Ej. Adelante con el cambio de piezas."
+                className="w-full rounded-xl border border-zinc-200 p-3 text-xs outline-none focus:border-[#2c6ecb] focus:ring-4 focus:ring-[#2c6ecb]/10"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
+                type="button"
+                disabled={submittingDecision}
                 onClick={() => setConfirmModal(null)}
-                className="rounded-xl border border-[#ddd] px-4 py-2 text-xs font-semibold text-[#555] hover:bg-[#f5f5f5]"
+                className="h-11 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-600 hover:bg-zinc-50"
               >
                 Cancelar
               </button>
               <button
-                onClick={handleConfirmProposalDecision}
-                className={`rounded-xl px-5 py-2 text-xs font-semibold text-white transition ${
-                  confirmModal.decision === 'approve'
-                    ? 'bg-[#111] hover:bg-neutral-800'
+                type="button"
+                disabled={submittingDecision}
+                onClick={handleConfirmDecision}
+                className={`h-11 rounded-xl text-xs font-semibold text-white transition disabled:opacity-60 ${
+                  confirmModal.decision === 'approved'
+                    ? 'bg-[#131518] hover:bg-neutral-800'
                     : 'bg-rose-600 hover:bg-rose-700'
                 }`}
               >
-                {confirmModal.decision === 'approve' ? 'Sí, aprobar' : 'Sí, rechazar'}
+                {submittingDecision
+                  ? 'Enviando...'
+                  : confirmModal.decision === 'approved'
+                  ? 'Sí, aprobar'
+                  : 'Sí, rechazar'}
               </button>
             </div>
           </div>
